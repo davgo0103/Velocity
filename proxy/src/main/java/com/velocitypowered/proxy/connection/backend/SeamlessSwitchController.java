@@ -39,6 +39,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.util.ReferenceCountUtil;
 import java.util.ArrayDeque;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -76,6 +77,10 @@ public final class SeamlessSwitchController {
    * player's first chat message; transfers to it use the regular switch until the proxy restarts.
    */
   private static final Set<String> SECURE_CHAT_SERVERS = ConcurrentHashMap.newKeySet();
+  // Last registry fingerprint seen per "server|protocol", from any configuration phase.
+  private static final Map<String, RegistryFingerprint.Result> REGISTRY_FINGERPRINTS =
+      new ConcurrentHashMap<>();
+  private static final Set<String> REGISTRY_MISMATCH_LOGGED = ConcurrentHashMap.newKeySet();
 
   /**
    * The state of a seamless switch attempt.
@@ -166,6 +171,18 @@ public final class SeamlessSwitchController {
     if (SECURE_CHAT_SERVERS.contains(target.getServerInfo().getName().toLowerCase(Locale.ROOT))) {
       return false;
     }
+    final RegistryFingerprint.Result clientRegistries = player.getRegistryFingerprint();
+    if (clientRegistries == null) {
+      // Unknown client registries: nothing to compare the target with.
+      return false;
+    }
+    final RegistryFingerprint.Result targetRegistries = REGISTRY_FINGERPRINTS.get(
+        fingerprintKey(target.getServerInfo().getName(), player.getProtocolVersion()));
+    if (targetRegistries != null && !targetRegistries.matches(clientRegistries)) {
+      // Known to differ from a previous connection: skip the seamless attempt (and its extra
+      // backend login) right away. Unknown targets are checked during their configuration phase.
+      return false;
+    }
     if (player.getConnection().getType() != ConnectionTypes.VANILLA) {
       // Modded clients may not tolerate the backend swap without a full client reset.
       return false;
@@ -204,7 +221,7 @@ public final class SeamlessSwitchController {
       return;
     }
     if (joinGame.getEnforcesSecureChat()) {
-      retryAsRegularSwitch();
+      retryAsSecureChatSwitch();
       return;
     }
     this.targetJoinGame = joinGame;
@@ -219,17 +236,57 @@ public final class SeamlessSwitchController {
   }
 
   /**
+   * Remembers the registry fingerprint a server synchronized in a configuration phase.
+   *
+   * @param serverName the server
+   * @param version    the protocol version of the connection (registries differ per version)
+   * @param fingerprint the fingerprint
+   */
+  static void rememberRegistryFingerprint(String serverName, ProtocolVersion version,
+      RegistryFingerprint.Result fingerprint) {
+    REGISTRY_FINGERPRINTS.put(fingerprintKey(serverName, version), fingerprint);
+  }
+
+  private static String fingerprintKey(String serverName, ProtocolVersion version) {
+    return serverName.toLowerCase(Locale.ROOT) + '|' + version.getProtocol();
+  }
+
+  /**
    * Gives up on the seamless path for a target that enforces secure chat and connects to it
    * again through the regular switch, completing the original connection request with that
    * attempt's result — the player only notices the usual loading screen.
    */
-  private void retryAsRegularSwitch() {
+  private void retryAsSecureChatSwitch() {
     final String name = target.getServerInfo().getName();
     if (SECURE_CHAT_SERVERS.add(name.toLowerCase(Locale.ROOT))) {
       logger.warn("Seamless transfers to {} are disabled until the proxy restarts: it enforces "
           + "secure chat (enforce-secure-profile=true). A hot-swap sends the client no JoinGame, "
           + "so the client never sends its chat session to {} and could not chat there. Set "
           + "enforce-secure-profile=false on {} to use seamless transfers.", name, name, name);
+    }
+    retryAsRegularSwitch(null);
+  }
+
+  /**
+   * Abandons the seamless attempt during the target's configuration phase and connects to the
+   * target again through the regular switch (the client gets the loading screen and the
+   * target's full configuration, registries included).
+   *
+   * @param reason why, logged once per source/target pair; null to not log
+   */
+  void retryAsRegularSwitch(@Nullable String reason) {
+    if (state != State.PREPARING) {
+      return;
+    }
+    if (reason != null) {
+      final String pair = (source != null ? source.getServerInfo().getName() : "?") + " -> "
+          + target.getServerInfo().getName();
+      if (REGISTRY_MISMATCH_LOGGED.add(pair.toLowerCase(Locale.ROOT))) {
+        logger.info("Seamless transfer {} uses a regular switch: {}", pair, reason);
+      } else if (config.verbose()) {
+        logger.info("Seamless transfer for {} ({}) uses a regular switch: {}",
+            player.getUsername(), pair, reason);
+      }
     }
     state = State.ABORTED;
     cancel(prepareTimeoutTask);

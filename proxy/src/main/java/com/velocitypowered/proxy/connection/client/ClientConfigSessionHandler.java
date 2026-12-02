@@ -175,6 +175,9 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(KnownPacksPacket packet) {
+    // Remembered so a seamless transfer can answer a backend's known packs request the way this
+    // client would, which keeps the registry fingerprints comparable.
+    player.setClientKnownPacks(packet.getPacks());
     callConfigurationEvent().thenRun(() -> {
       VelocityServerConnection targetServer =
           player.getConnectionInFlightOrConnectedServer();

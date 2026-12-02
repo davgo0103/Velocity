@@ -54,6 +54,7 @@ import com.velocitypowered.proxy.protocol.packet.config.ClientboundCustomReportD
 import com.velocitypowered.proxy.protocol.packet.config.ClientboundServerLinksPacket;
 import com.velocitypowered.proxy.protocol.packet.config.CodeOfConductPacket;
 import com.velocitypowered.proxy.protocol.packet.config.FinishedUpdatePacket;
+import com.velocitypowered.proxy.protocol.packet.config.KnownPacksPacket;
 import com.velocitypowered.proxy.protocol.packet.config.RegistrySyncPacket;
 import com.velocitypowered.proxy.protocol.packet.config.StartUpdatePacket;
 import com.velocitypowered.proxy.protocol.packet.config.TagsUpdatePacket;
@@ -126,8 +127,15 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(TagsUpdatePacket packet) {
+    serverConn.registryFingerprint().addTags(packet.getTags());
     serverConn.getPlayer().getConnection().write(packet);
     return true;
+  }
+
+  @Override
+  public boolean handle(KnownPacksPacket packet) {
+    serverConn.registryFingerprint().addKnownPacks(packet.getPacks());
+    return false; // forwarded to the client by handleGeneric
   }
 
   @Override
@@ -236,6 +244,8 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
     final MinecraftConnection smc = serverConn.ensureConnected();
     final ConnectedPlayer player = serverConn.getPlayer();
     final ClientConfigSessionHandler configHandler = (ClientConfigSessionHandler) player.getConnection().getActiveSessionHandler();
+    // The client builds its registries from exactly what this phase sent it.
+    player.setRegistryFingerprint(serverConn.finishRegistryFingerprint());
 
     smc.getChannel().pipeline().get(MinecraftVarintFrameDecoder.class).setState(StateRegistry.PLAY);
     smc.getChannel().pipeline().get(MinecraftDecoder.class).setState(StateRegistry.PLAY);
@@ -306,6 +316,8 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(RegistrySyncPacket packet) {
+    serverConn.registryFingerprint().addRegistry(packet.content(),
+        serverConn.ensureConnected().getProtocolVersion());
     serverConn.getPlayer().getConnection().write(packet.retain());
     return true;
   }

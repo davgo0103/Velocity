@@ -61,6 +61,7 @@ import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.adventure.VelocityBossBarImplementation;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.MinecraftConnectionAssociation;
+import com.velocitypowered.proxy.connection.backend.RegistryFingerprint;
 import com.velocitypowered.proxy.connection.backend.SeamlessEntityIdRemapper;
 import com.velocitypowered.proxy.connection.backend.SeamlessSwitchController;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
@@ -92,6 +93,7 @@ import com.velocitypowered.proxy.protocol.packet.chat.builder.ChatBuilderFactory
 import com.velocitypowered.proxy.protocol.packet.chat.builder.ChatBuilderV2;
 import com.velocitypowered.proxy.protocol.packet.chat.legacy.LegacyChatPacket;
 import com.velocitypowered.proxy.protocol.packet.config.ClientboundServerLinksPacket;
+import com.velocitypowered.proxy.protocol.packet.config.KnownPacksPacket;
 import com.velocitypowered.proxy.protocol.packet.config.StartUpdatePacket;
 import com.velocitypowered.proxy.protocol.packet.title.GenericTitlePacket;
 import com.velocitypowered.proxy.protocol.util.ByteBufDataOutput;
@@ -185,6 +187,10 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @Nullable SeamlessSwitchController seamlessSwitchController;
   private @Nullable SeamlessEntityIdRemapper entityIdRemapper;
   private @Nullable VelocityServerConnection seamlessOrphanSource;
+  // Fingerprint of the registries the client last received in a configuration phase, and the
+  // known packs it reported then (see RegistryFingerprint).
+  private volatile RegistryFingerprint.@Nullable Result registryFingerprint;
+  private volatile @Nullable List<KnownPacksPacket.KnownPack> clientKnownPacks;
   private int chatIndexOffset;
   private int nextClientChatIndex;
   private @Nullable PlayerSettings settings;
@@ -1474,6 +1480,33 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
 
   public void setEntityIdRemapper(@Nullable SeamlessEntityIdRemapper remapper) {
     this.entityIdRemapper = remapper;
+  }
+
+  /**
+   * Returns the fingerprint of the registries the client currently holds, i.e. those of the
+   * last configuration phase it went through.
+   *
+   * @return the fingerprint, or null if unknown
+   */
+  public RegistryFingerprint.@Nullable Result getRegistryFingerprint() {
+    return registryFingerprint;
+  }
+
+  public void setRegistryFingerprint(RegistryFingerprint.@Nullable Result registryFingerprint) {
+    this.registryFingerprint = registryFingerprint;
+  }
+
+  /**
+   * Returns the known packs the client reported in its last configuration phase.
+   *
+   * @return the packs, or null if the client never reported any
+   */
+  public @Nullable List<KnownPacksPacket.KnownPack> getClientKnownPacks() {
+    return clientKnownPacks;
+  }
+
+  public void setClientKnownPacks(List<KnownPacksPacket.KnownPack> clientKnownPacks) {
+    this.clientKnownPacks = List.copyOf(clientKnownPacks);
   }
 
   /**

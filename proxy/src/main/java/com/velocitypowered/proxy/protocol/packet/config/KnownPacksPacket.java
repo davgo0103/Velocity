@@ -67,6 +67,10 @@ public class KnownPacksPacket implements MinecraftPacket {
         }
     }
 
+    public List<KnownPack> getPacks() {
+        return packs;
+    }
+
     @Override
     public boolean handle(MinecraftSessionHandler handler) {
         return handler.handle(this);

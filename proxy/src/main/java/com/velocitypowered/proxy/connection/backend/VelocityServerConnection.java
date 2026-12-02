@@ -80,6 +80,8 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   // grow it without limit; a player realistically sees a few thousand entities at most.
   private static final int MAX_TRACKED_ENTITY_IDS = 1 << 14;
   private final IntSet trackedEntityIds = new IntOpenHashSet();
+  // Registries the backend synchronizes during its configuration phase (seamless transfers).
+  private @Nullable RegistryFingerprint registryFingerprint;
   private long suppressLoadScreenUntilNanos;
   private SeamlessPacketIds.@Nullable Table seamlessIds;
   private boolean seamlessIdsResolved;
@@ -374,6 +376,37 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
       seamlessIdsResolved = true;
     }
     return seamlessIds;
+  }
+
+  /**
+   * Returns the fingerprint collecting this backend's registries during its current
+   * configuration phase, creating it on first use.
+   *
+   * @return the fingerprint being collected
+   */
+  public RegistryFingerprint registryFingerprint() {
+    if (registryFingerprint == null) {
+      registryFingerprint = new RegistryFingerprint();
+    }
+    return registryFingerprint;
+  }
+
+  /**
+   * Completes the fingerprint collected during the configuration phase that just finished and
+   * remembers it for this server.
+   *
+   * @return the fingerprint, or null if the phase synchronized no registries
+   */
+  public RegistryFingerprint.@Nullable Result finishRegistryFingerprint() {
+    final RegistryFingerprint fingerprint = registryFingerprint;
+    registryFingerprint = null;
+    if (fingerprint == null || !fingerprint.hasRegistries()) {
+      return null;
+    }
+    final RegistryFingerprint.Result result = fingerprint.finish();
+    SeamlessSwitchController.rememberRegistryFingerprint(registeredServer.getServerInfo().getName(),
+        proxyPlayer.getProtocolVersion(), result);
+    return result;
   }
 
   /**

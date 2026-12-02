@@ -112,22 +112,29 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(KnownPacksPacket packet) {
-    // Claim to know no packs, so the server sends its full registry data, which we then drop.
-    // Replying with the client's actual known packs would require the server to omit registry
-    // entries the client cannot re-derive mid-play.
-    serverConn.ensureConnected().write(new KnownPacksPacket(List.of()));
+    // Answer the way the client would: the offered packs it reported knowing last time. The
+    // registry data then has the same shape as in a regular switch, so its fingerprint can be
+    // compared with the one of the registries the client holds.
+    serverConn.registryFingerprint().addKnownPacks(packet.getPacks());
+    final List<KnownPacksPacket.KnownPack> clientPacks = serverConn.getPlayer().getClientKnownPacks();
+    final List<KnownPacksPacket.KnownPack> reply = clientPacks == null ? List.of()
+        : packet.getPacks().stream().filter(clientPacks::contains).toList();
+    serverConn.ensureConnected().write(new KnownPacksPacket(reply));
     return true;
   }
 
   @Override
   public boolean handle(RegistrySyncPacket packet) {
-    // Dropped: the client keeps the registries of the source server. Both servers are required
-    // to share the same world template for seamless transfers to be enabled.
+    // Not forwarded: the client keeps its registries. Only fingerprinted, and checked against the
+    // client's registries before the switch is committed (see handle(FinishedUpdatePacket)).
+    serverConn.registryFingerprint().addRegistry(packet.content(),
+        serverConn.ensureConnected().getProtocolVersion());
     return true;
   }
 
   @Override
   public boolean handle(TagsUpdatePacket packet) {
+    serverConn.registryFingerprint().addTags(packet.getTags());
     return true;
   }
 
@@ -167,6 +174,20 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(FinishedUpdatePacket packet) {
+    // Chunk, entity and tag packets refer to registry entries by numeric index, so the target is
+    // only interchangeable mid-play if its registries are identical to the client's (custom
+    // biomes, dimension types, damage types, datapack order...). Otherwise the client would
+    // silently map every index to the wrong entry: use a regular switch instead.
+    final RegistryFingerprint.Result targetRegistries = serverConn.finishRegistryFingerprint();
+    final RegistryFingerprint.Result clientRegistries =
+        serverConn.getPlayer().getRegistryFingerprint();
+    if (targetRegistries == null || !targetRegistries.matches(clientRegistries)) {
+      controller.retryAsRegularSwitch("its synchronized registries differ from the client's"
+          + (targetRegistries != null && clientRegistries != null
+              ? " " + targetRegistries.differingParts(clientRegistries) : ""));
+      return true;
+    }
+
     // Acknowledge on behalf of the client, then move the backend connection into PLAY and start
     // buffering the world snapshot.
     final MinecraftConnection smc = serverConn.ensureConnected();
