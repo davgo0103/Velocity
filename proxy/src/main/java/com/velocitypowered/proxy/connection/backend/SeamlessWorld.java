@@ -26,13 +26,50 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 /**
  * The world a client has loaded: the one named by the last JoinGame or Respawn it was sent. A
  * hot-swap sends neither, so the proxy has to know whether the target puts the player into that
- * same world. If it does not, the client would draw the target's terrain into the old world,
- * under the old sky, and disconnect if the two worlds differ in height.
+ * same world. If it does not, the client draws the target's terrain into the old world, under
+ * the old sky, and disconnects if the two worlds differ in height.
  *
  * @param key  the world's name, for example minecraft:overworld
  * @param type the world's dimension type: its registry id since 1.20.5, its name before
  */
 public record SeamlessWorld(String key, String type) {
+
+  /**
+   * Decides whether a hot-swap has to send the client the Respawn of a regular switch, which
+   * makes it build a new level and show the loading screen.
+   *
+   * <p>It has to when the player is dead, when either world is unknown, and when the client's
+   * level cannot hold the target's world: the two differ in depth, height or sky light. Between
+   * two worlds of the same shape it is a choice: without the Respawn nothing shows on screen,
+   * but the client keeps the name, the sky and the other looks of the world it came from until
+   * a server sends it to another world.</p>
+   *
+   * @param client      the world the client has loaded, or null if unknown
+   * @param target      the world the target puts the player into, or null if unknown
+   * @param dead        whether the client shows the death screen
+   * @param everyChange whether every change of world is to reload
+   * @param registries  the registries the client holds, or null if unknown
+   * @return true if the Respawn is to be sent
+   */
+  public static boolean needsReload(@Nullable SeamlessWorld client,
+      @Nullable SeamlessWorld target, boolean dead, boolean everyChange,
+      RegistryFingerprint.@Nullable Result registries) {
+    if (client == null || target == null || dead) {
+      return true;
+    }
+    if (client.key().equals(target.key())) {
+      return false;
+    }
+    if (everyChange || registries == null) {
+      return true;
+    }
+    try {
+      return !registries.sameWorldShape(Integer.parseInt(client.type()),
+          Integer.parseInt(target.type()));
+    } catch (NumberFormatException e) {
+      return true; // before 1.20.5 the type is a name, and the registries are not read
+    }
+  }
 
   /**
    * Reads the world of a JoinGame.

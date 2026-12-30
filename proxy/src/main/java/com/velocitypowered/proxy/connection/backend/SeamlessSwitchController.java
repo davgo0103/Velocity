@@ -512,9 +512,9 @@ public final class SeamlessSwitchController {
           final SeamlessWorld clientWorld = player.getClientWorld();
           final SeamlessWorld targetWorld =
               SeamlessWorld.of(targetJoinGame, player.getProtocolVersion());
-          final boolean reload = clientWorld == null || targetWorld == null
-              || !clientWorld.key().equals(targetWorld.key())
-              || (source != null && source.getLeftovers().isOwnPlayerDead());
+          final boolean reload = SeamlessWorld.needsReload(clientWorld, targetWorld,
+              source != null && source.getLeftovers().isOwnPlayerDead(),
+              config.reloadOnWorldChange(), player.getRegistryFingerprint());
           if (reload) {
             worldChangeSeen = true;
           } else {

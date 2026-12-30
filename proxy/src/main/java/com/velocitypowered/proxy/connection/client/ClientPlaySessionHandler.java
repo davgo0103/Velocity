@@ -805,9 +805,8 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
    * @param joinGame    the target server's JoinGame packet (never sent to the client itself)
    * @param destination the new server we are connecting to
    * @param buffered    the target server's buffered packets, starting after JoinGame
-   * @param reload      whether the client is to be sent the Respawn of a regular switch first:
-   *                    the target puts the player into another world than the client has loaded,
-   *                    or the player is dead
+   * @param reload      whether the client is to be sent the Respawn of a regular switch first
+   *                    (see {@link SeamlessWorld#needsReload})
    * @return the buffered packets that the proxy handles itself instead of forwarding (resource
    *     pack requests, plugin messages, cookies, transfers, server data): the caller passes each
    *     to the target's play session handler once that is installed, and releases it
@@ -885,8 +884,9 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       // The game mode is told by the JoinGame the client never sees (game event 3). The target's
       // abilities follow in the snapshot and override what the client derives from it.
       if (reload) {
-        // Another world, or a death screen to leave: what a regular switch sends after its
-        // JoinGame. The client builds a new level (if the world's name differs) and a new
+        // A world the client's level cannot hold, or a death screen to leave: what a regular
+        // switch sends after its JoinGame. The client builds a new level (if the world's name
+        // differs) and a new
         // player, keeps its entity id, and shows the loading screen until the target's chunks
         // are there.
         clientConn.delayedWrite(RespawnPacket.fromJoinGame(joinGame));

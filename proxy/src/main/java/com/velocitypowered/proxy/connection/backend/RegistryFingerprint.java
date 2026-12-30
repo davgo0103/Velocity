@@ -68,9 +68,11 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 public final class RegistryFingerprint {
 
   private static final int MAX_LISTED_ENTRIES = 8;
+  private static final String DIMENSION_TYPES = "minecraft:dimension_type";
 
   private final Map<String, String> parts = new TreeMap<>();
   private final Map<String, String> entries = new TreeMap<>();
+  private final List<String> worldShapes = new ArrayList<>();
 
   /**
    * Adds the known packs the backend offered.
@@ -118,19 +120,29 @@ public final class RegistryFingerprint {
     final Hasher order = new Hasher();
     order.putInt(count);
     final Map<String, String> data = new TreeMap<>();
+    final List<String> shapes = new ArrayList<>();
     for (int i = 0; i < count; i++) {
       final String id = ProtocolUtils.readString(in);
       order.putString(id);
       final Hasher entry = new Hasher();
+      BinaryTag tag = null;
       if (in.readBoolean()) {
-        canonical(entry, ProtocolUtils.readBinaryTag(in, version, BinaryTagIO.reader()));
+        tag = ProtocolUtils.readBinaryTag(in, version, BinaryTagIO.reader());
+        canonical(entry, tag);
       } else {
         entry.putInt(-1); // from a known pack
       }
       data.put(id, entry.finish());
+      if (DIMENSION_TYPES.equals(registry)) {
+        shapes.add(worldShape(id, tag));
+      }
     }
     if (in.isReadable()) {
       throw new IllegalStateException("trailing registry data");
+    }
+    if (DIMENSION_TYPES.equals(registry)) {
+      worldShapes.clear();
+      worldShapes.addAll(shapes);
     }
     final Hasher dataHasher = new Hasher();
     for (Map.Entry<String, String> entry : data.entrySet()) {
@@ -140,6 +152,30 @@ public final class RegistryFingerprint {
     }
     parts.put("registry " + registry + " order", order.finish());
     parts.put("registry " + registry + " data", dataHasher.finish());
+  }
+
+  /**
+   * What a client's level of this dimension type is built for: the lowest block, the height and
+   * whether there is sky light. A level takes chunks only from a world of the same shape.
+   *
+   * @return the shape, or an empty string if it cannot be told
+   */
+  private static String worldShape(String id, @Nullable BinaryTag tag) {
+    if (tag instanceof CompoundBinaryTag type) {
+      if (type.get("min_y") == null || type.get("height") == null
+          || type.get("has_skylight") == null) {
+        return "";
+      }
+      return type.getInt("min_y") + "/" + type.getInt("height")
+          + (type.getBoolean("has_skylight") ? "/sky" : "/dark");
+    }
+    // From a known pack: the client's own copy of a vanilla type, the same since 1.18.
+    return switch (id) {
+      case "minecraft:overworld", "minecraft:overworld_caves" -> "-64/384/sky";
+      case "minecraft:the_nether" -> "0/256/dark";
+      case "minecraft:the_end" -> "0/256/end";
+      default -> "";
+    };
   }
 
   /**
@@ -192,7 +228,8 @@ public final class RegistryFingerprint {
       hasher.putString(part.getKey());
       hasher.putString(part.getValue());
     }
-    return new Result(hasher.finish(), Map.copyOf(parts), Map.copyOf(entries));
+    return new Result(hasher.finish(), Map.copyOf(parts), Map.copyOf(entries),
+        List.copyOf(worldShapes));
   }
 
   /** Hashes an NBT tag with compound keys sorted; list and array order is kept. */
@@ -248,8 +285,31 @@ public final class RegistryFingerprint {
    * @param hash    the overall hash, equal for interchangeable registries
    * @param parts   the hash of each part (known packs, each registry's order and data, tags)
    * @param entries the data hash of each registry entry, for diagnostics
+   * @param worldShapes per dimension type, in registry order, the lowest block, the height and
+   *                    the sky light of its worlds; an empty string where that is unknown
    */
-  public record Result(String hash, Map<String, String> parts, Map<String, String> entries) {
+  public record Result(String hash, Map<String, String> parts, Map<String, String> entries,
+                       List<String> worldShapes) {
+
+    /**
+     * Tells whether a client's level of one dimension type can show a world of another as it is:
+     * both are equally deep and high and lit alike. Otherwise the client cannot read the
+     * world's chunks and has to build a new level.
+     *
+     * @param type  the registry id of the dimension type of the client's level
+     * @param other the registry id of the dimension type of the world to show
+     * @return true if both are known and alike
+     */
+    public boolean sameWorldShape(int type, int other) {
+      if (type == other) {
+        return true;
+      }
+      if (type < 0 || other < 0 || type >= worldShapes.size() || other >= worldShapes.size()) {
+        return false;
+      }
+      return !worldShapes.get(type).isEmpty()
+          && worldShapes.get(type).equals(worldShapes.get(other));
+    }
 
     /**
      * Checks whether a client holding these registries can be hot-swapped to a server

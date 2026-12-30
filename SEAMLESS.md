@@ -50,9 +50,14 @@
     記住實體類型,才看得懂它的 entity data。實體類型 id 與序列化器 id 幾乎每版都變,
     手工維護在 `SeamlessPacketIds` 的 `entities(...)`。
 15. **目標把玩家放在另一個世界**:proxy 記住客戶端現在載入的世界(最後一個 JoinGame / Respawn)。
-    換手當下若目標的 JoinGame 是另一個世界(各分流沒同步位置、或外掛在 join 前就決定落點),
-    就補送原生切換會送的 Respawn:客戶端重建世界、顯示載入畫面,而不是把新地形畫進舊世界
-    (高度不同會直接斷線)。玩家在來源已死亡(死亡畫面)時也一樣處理。
+    換手當下若目標的 JoinGame 是另一個世界(各分流沒同步位置、或外掛在 join 前就決定落點):
+    - 預設(`reload-on-world-change = false`)照樣不送 Respawn,畫面上什麼都不出現。客戶端仍以為
+      自己在原本的世界,天空、霧等外觀沿用原本的,直到伺服器把玩家送到別的世界才更新。
+    - 兩個世界的最低高度、總高度或天空光不同時,客戶端的世界裝不下新地形(會直接斷線),
+      這時一定補送原生切換會送的 Respawn:客戶端重建世界、顯示載入畫面。各 dimension type 的
+      這三項由 `RegistryFingerprint` 從同步的 registry 讀出;讀不到就當作不同。
+    - `reload-on-world-change = true` 時,只要世界不同就補送 Respawn,外觀一定正確。
+    玩家在來源已死亡(死亡畫面)時一律補送 Respawn。
     同名世界但 dimension type 不同則改走原生切換。
 16. **join 時送的東西照常經過 proxy**:目標在加入當下送的材質包要求、plugin message、cookie、
     transfer,不直接丟給客戶端,而是在換手後交給正常的處理流程(事件、已套用材質包的紀錄、
@@ -175,7 +180,7 @@ suppressedLoadScreenEvents=1, worldChange=false, droppedSourcePackets=0
 | `connection/backend/SeamlessWaypoints.java` | 記錄並清除來源伺服器的定位點 |
 | `connection/backend/SeamlessLeftovers.java` | 來源留在客戶端的 objective、選單、鏡頭等,以及「新玩家」預設值 |
 | `connection/backend/SeamlessInput.java` | 衝刺 / 按鍵狀態的記錄與代送 |
-| `connection/backend/SeamlessWorld.java` | 客戶端目前載入的世界 |
+| `connection/backend/SeamlessWorld.java` | 客戶端目前載入的世界，以及換到另一個世界時要不要重新載入（`reload-on-world-change`） |
 | `protocol/packet/chat/ChatQueue.java` | 聊天已讀確認橋接 |
 | `scripts/seamless-packet-ids.py` | 從 ViaVersion 產生封包 id 表 |
 | `connection/client/ClientPlaySessionHandler.java` | `doSeamlessSwitch()`(清理 + 快照 flush) |

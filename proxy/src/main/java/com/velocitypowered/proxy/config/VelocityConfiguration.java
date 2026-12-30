@@ -1034,14 +1034,18 @@ public class VelocityConfiguration implements ProxyConfig {
    *                               snapshot-completion heuristic
    * @param commitChunkPackets     commit as soon as this many chunk-sized packets have been
    *                               buffered; servers send chunks closest to the player first
+   * @param reloadOnWorldChange    whether the client reloads (loading screen) whenever the
+   *                               target puts the player into another world; if not, only when
+   *                               its level cannot hold that world
    * @param verbose                whether to log the packet timeline of every seamless switch
    */
   public record SeamlessTransfersConfig(boolean enabled, List<List<String>> serverGroups,
                                         int commitGraceMs, int commitTimeoutMs,
                                         int prepareTimeoutMs, int chunkPacketMinBytes,
-                                        int commitChunkPackets, boolean verbose) {
+                                        int commitChunkPackets, boolean reloadOnWorldChange,
+                                        boolean verbose) {
     public static final SeamlessTransfersConfig DEFAULT =
-        new SeamlessTransfersConfig(false, List.of(), 150, 2000, 5000, 4096, 25, false);
+        new SeamlessTransfersConfig(false, List.of(), 150, 2000, 5000, 4096, 25, false, false);
 
     /**
      * Returns a SeamlessTransfersConfig from a config section, or the default if the section
@@ -1063,6 +1067,7 @@ public class VelocityConfiguration implements ProxyConfig {
           config.getIntOrElse("prepare-timeout-ms", DEFAULT.prepareTimeoutMs()),
           config.getIntOrElse("chunk-packet-min-bytes", DEFAULT.chunkPacketMinBytes()),
           config.getIntOrElse("commit-chunk-packets", DEFAULT.commitChunkPackets()),
+          config.getOrElse("reload-on-world-change", DEFAULT.reloadOnWorldChange()),
           config.getOrElse("verbose", DEFAULT.verbose())
       );
     }
