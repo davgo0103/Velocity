@@ -33,7 +33,31 @@
    (game event 3),因為它原本寫在沒送出的 JoinGame 裡。
 10. **定位條(1.21.6+)**:經驗條上其他玩家的定位點跟著連線走、不跟世界走,只有收到移除封包
     才會消失。proxy 記住來源伺服器加過哪些(`SeamlessWaypoints`),換手時逐一移除。
-11. **天氣歸零**:換手前送雨量 / 雷電等級 0,目標若在下雨會在 join 時重送自己的天氣。
+11. **來源留在客戶端的其他東西**(`SeamlessLeftovers`):計分板 objective(目標若建立同名的,
+    客戶端會直接斷線)、開著的箱子 / 選單、對話框、旁觀視角的鏡頭、聊天補完。換手時逐一收掉。
+    Team 不動:重複建立無害,而且 proxy 端的計分板外掛自己管理。
+12. **玩家自己的狀態**:伺服器只在「有變動」時才把玩家自己的 entity data 送給他本人,所以來源
+    設過、目標沒設的(著火、發光、床、吸收愛心、身上的箭、鞘翅滑翔)會永遠留著。換手時先送
+    一份「新玩家」的預設值,目標的實際值隨後覆蓋。沒送出的 JoinGame 裡還帶了幾個遊戲規則
+    (立即重生、限制合成、簡化除錯資訊),另外用一般封包補送。
+13. **告訴目標玩家正在做什麼**(`SeamlessInput`):客戶端只在「改變時」回報衝刺與按鍵,而且
+    換手後沿用同一個玩家物件,不會再講一次——目標會把衝刺中的玩家當成走路,回送走路速度。
+    換手後(在 Player Loaded 之後)由 proxy 代送一次,一秒後再送一次(資料同步外掛可能還鎖著
+    玩家、丟掉他送的封包)。**鞘翅滑翔不代送**:目標此刻手上是舊的玩家檔,幾乎都會拒絕,
+    所以改成換手時收起鞘翅(和原生切換一樣),玩家再按一次跳躍即可。
+14. **實體封包裡的別人 id**:釣竿浮標與煙火的主人(Add Entity)、煙火附著的對象(鞘翅加速靠它)、
+    浮標勾到的對象、守衛者瞄準的對象(Set Entity Data)。這些不在封包開頭,要先從 Add Entity
+    記住實體類型,才看得懂它的 entity data。實體類型 id 與序列化器 id 幾乎每版都變,
+    手工維護在 `SeamlessPacketIds` 的 `entities(...)`。
+15. **目標把玩家放在另一個世界**:proxy 記住客戶端現在載入的世界(最後一個 JoinGame / Respawn)。
+    換手當下若目標的 JoinGame 是另一個世界(各分流沒同步位置、或外掛在 join 前就決定落點),
+    就補送原生切換會送的 Respawn:客戶端重建世界、顯示載入畫面,而不是把新地形畫進舊世界
+    (高度不同會直接斷線)。玩家在來源已死亡(死亡畫面)時也一樣處理。
+    同名世界但 dimension type 不同則改走原生切換。
+16. **join 時送的東西照常經過 proxy**:目標在加入當下送的材質包要求、plugin message、cookie、
+    transfer,不直接丟給客戶端,而是在換手後交給正常的處理流程(事件、已套用材質包的紀錄、
+    BungeeCord 頻道)。plugin 頻道在目標的 JoinGame 到達時就先登記,不等到換手。
+17. **天氣歸零**:換手前送雨量 / 雷電等級 0,目標若在下雨會在 join 時重送自己的天氣。
 
 ## 前提條件(缺一不可)
 
@@ -46,6 +70,11 @@
    送給伺服器,熱切換不送 JoinGame,所以強制簽名聊天的伺服器無法在熱切換後聊天。
    偵測到這種伺服器(1.20.5+ 從 JoinGame 得知)時,proxy 會自動改用原生切換重連,
    log 會出現警告,直到 proxy 重啟前都不再對它走無縫。
+
+6. 玩家資料同步外掛要能容忍「**目標的 join 比來源的 quit 早**」。熱切換時客戶端還在來源
+   遊玩,目標就已經完成登入,來源要到換手才斷線。HuskSync 請用 **LOCKSTEP**(DELAY 不安全):
+   目標會等來源存檔完才套用資料,所以換手後約半秒內背包 / 血量可能先顯示舊的、操作被鎖住,
+   屬正常現象。其他「join 讀、quit 存」的外掛也要照這個規則檢查。
 
 ## 設定(velocity.toml)
 
@@ -118,13 +147,20 @@ suppressedLoadScreenEvents=1, worldChange=false, droppedSourcePackets=0
   ≤1.21.1 會短暫看到「正在載入地形」(新版客戶端不顯示)。**根治方法在伺服器端**:
   讓後端直接出生在正確世界(`level-name` 設為目標世界,或讓同步插件在 spawn 前套用
   位置),Respawn 消失後即為零畫面。
-- **entity id 對調只涵蓋常用封包**:玩家本人相關的封包都已涵蓋。若目標伺服器某個實體
-  剛好用到客戶端的 id,該實體的少數冷門封包(動畫)不會對調,只影響外觀。
-- **來源伺服器的藥水效果**:目標伺服器只會補送它自己有的效果;來源伺服器給、目標沒有的
-  效果會在客戶端顯示到自然過期(玩家資料同步時兩邊一致,通常不會發生)。
-- **Scoreboard 殘留**:來源伺服器建立的計分板不會被清除,需靠目標伺服器重建覆蓋。
-  刻意不由 proxy 清除:proxy 端的計分板外掛(如 velocity-scoreboard-api)自己管理
-  team / objective,proxy 擅自移除會讓外掛的狀態與客戶端不一致。
+- **entity id 對調只涵蓋常用封包**:玩家本人相關的封包都已涵蓋(含動畫 / 揮手)。
+  方塊破壞進度、凋零的目標、青蛙舌頭等冷門封包裡的 id 不對調,只在 id 剛好相撞時影響外觀。
+- **來源伺服器的藥水效果**:目標伺服器只會補送它自己有的效果;來源給、目標沒有的效果會
+  一直留在客戶端(客戶端自己不會讓效果過期),直到重生或重連。玩家資料有同步效果時兩邊
+  一致,不會發生。
+- **Scoreboard team 殘留**:objective 會清,team 不清(見上面第 11 點)。proxy 端外掛若用
+  proxy 的封包類別自己送 objective,後端同名的那一個不會被記到。
+- **床上被換手**:客戶端會起床(睡眠位置被重設),但目標不知道玩家睡過。
+- **換手時正在滑翔**:鞘翅會收起,要再按一次跳躍(見第 13 點)。
+- **來源正在播放的長音效**(唱片機、外掛音樂)不會被切斷。
+- **來源最後一刻的傳送確認**:若來源在換手前一瞬間傳送過玩家,客戶端的確認可能送到目標;
+  編號剛好相同時目標會踢人。極少見,尚未處理。
+- **commit 時機用封包大小判斷**(見下方設定):目標若在送出任何區塊前就先送了大封包
+  (配方、成就),可能在區塊到齊前換手;位置相同時看不出來。
 - **位置必須逐幀一致**:見前提條件 2。這是整個技術的硬性邊界。
 
 ## 改動檔案
@@ -137,6 +173,9 @@ suppressedLoadScreenEvents=1, worldChange=false, droppedSourcePackets=0
 | `connection/backend/SeamlessPacketIds.java` | 依協定版本查表選封包 id(產生的表) |
 | `connection/backend/SeamlessEntityIdRemapper.java` | 玩家 entity id 雙向對調 |
 | `connection/backend/SeamlessWaypoints.java` | 記錄並清除來源伺服器的定位點 |
+| `connection/backend/SeamlessLeftovers.java` | 來源留在客戶端的 objective、選單、鏡頭等,以及「新玩家」預設值 |
+| `connection/backend/SeamlessInput.java` | 衝刺 / 按鍵狀態的記錄與代送 |
+| `connection/backend/SeamlessWorld.java` | 客戶端目前載入的世界 |
 | `protocol/packet/chat/ChatQueue.java` | 聊天已讀確認橋接 |
 | `scripts/seamless-packet-ids.py` | 從 ViaVersion 產生封包 id 表 |
 | `connection/client/ClientPlaySessionHandler.java` | `doSeamlessSwitch()`(清理 + 快照 flush) |

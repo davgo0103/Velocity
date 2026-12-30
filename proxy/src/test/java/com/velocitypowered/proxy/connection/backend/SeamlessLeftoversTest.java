@@ -18,6 +18,7 @@
 package com.velocitypowered.proxy.connection.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.velocitypowered.api.network.ProtocolVersion;
@@ -131,31 +132,66 @@ class SeamlessLeftoversTest {
   }
 
   @Test
+  void knowsWhetherThePlayerIsDead() {
+    final ByteBuf someoneElse = packet(0x44);
+    ProtocolUtils.writeVarInt(someoneElse, 42);
+    fromServer(someoneElse.writeByte(0));
+    assertFalse(leftovers.isOwnPlayerDead());
+    final ByteBuf self = packet(0x44);
+    ProtocolUtils.writeVarInt(self, CLIENT_ID);
+    fromServer(self.writeByte(0));
+    assertTrue(leftovers.isOwnPlayerDead());
+    fromServer(packet(0x52, 1, 2, 3)); // respawn
+    assertFalse(leftovers.isOwnPlayerDead());
+  }
+
+  @Test
   void freshStartIsWhatNewPlayersHave() {
     final JoinGamePacket joinGame = new JoinGamePacket();
     joinGame.setDoLimitedCrafting(true);
     joinGame.setReducedDebugInfo(false);
-    final List<String> packets = SeamlessLeftovers.freshStart(ids, CLIENT_ID, 0x88, joinGame)
-        .stream().map(ByteBufUtil::hexDump).toList();
+    final List<String> packets = SeamlessLeftovers.freshStart(ids, CLIENT_ID, 0x0A, joinGame,
+        false).stream().map(ByteBufUtil::hexDump).toList();
     assertEquals(List.of(
         "8b01", // clear dialog
         "63ac02" // the player's own entity data
-            + "000088" + "0101ac02" + "070100" + "080000" + "0a1100" + "0b0800" + "0c0100"
-            + "0d0100" + "0e0b00" + "110300000000" + "131300" + "141300" + "ff",
+            + "00000a" + "0101ac02" + "040800" + "050800" + "070100" + "080000" + "0a1100"
+            + "0b0800" + "0c0100" + "0d0100" + "0e0b00" + "110300000000" + "131300" + "141300"
+            + "ff",
         "260b3f800000", // respawn at once (the packet's flag says: no respawn screen)
         "260c3f800000", // limited crafting
         "220000012c17"), // full debug info
         packets);
+    // a Respawn has given the client a new player already
+    assertEquals(4, SeamlessLeftovers.freshStart(ids, CLIENT_ID, 0, joinGame, true).size());
   }
 
+  private static String ownData(ProtocolVersion version) {
+    return hex(SeamlessLeftovers.freshStart(SeamlessPacketIds.forVersion(version), 5, 0,
+        new JoinGamePacket(), false).stream()
+        .filter(buf -> buf.readableBytes() > 12).findFirst().orElseThrow());
+  }
+
+  /** A wrong index or serializer here disconnects the client, so every layout is spelled out. */
   @Test
-  void anOlderPlayerKeepsItsOwnEntries() {
-    final List<ByteBuf> packets = SeamlessLeftovers.freshStart(
-        SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_4), 5, 0,
-        new JoinGamePacket());
-    // no dialogs before 1.21.6; and only the entries that every version has alike
-    assertEquals("5d05" + "000000" + "0101ac02" + "070100" + "080000" + "0b0800" + "0c0100"
-        + "0d0100" + "0e0b00" + "ff", hex(packets.get(0)));
-    assertEquals(4, packets.size());
+  void olderPlayersKeepTheirOwnEntries() {
+    final String common = "000000" + "0101ac02" + "040800" + "050800" + "070100" + "080000";
+    final String living = "0b0800" + "0c0100" + "0d0100" + "0e0b00";
+    // effects are a colour, absorption is entry 15, parrots are NBT (left alone)
+    assertEquals("5405" + common + "0a0100" + living + "0f0300000000" + "ff",
+        ownData(ProtocolVersion.MINECRAFT_1_20_2));
+    // effects are a list of particles, serializer 18
+    assertEquals("5d05" + common + "0a1200" + living + "0f0300000000" + "ff",
+        ownData(ProtocolVersion.MINECRAFT_1_21_4));
+    assertEquals("5c05" + common + "0a1200" + living + "0f0300000000" + "ff",
+        ownData(ProtocolVersion.MINECRAFT_1_21_7));
+    // 1.21.9 renumbered the player's own entries
+    assertEquals("6105" + common + "0a1100" + living + "110300000000" + "131300" + "141300"
+        + "ff", ownData(ProtocolVersion.MINECRAFT_1_21_9));
+    assertEquals("6505" + common + "0a1100" + living + "110300000000" + "131300" + "141300"
+        + "ff", ownData(ProtocolVersion.MINECRAFT_26_3));
+    // not checked against a client yet: only what every living entity has
+    assertEquals("6605" + common + "0a1100" + living + "ff",
+        ownData(ProtocolVersion.MINECRAFT_26_4));
   }
 }

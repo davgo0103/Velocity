@@ -51,6 +51,7 @@ public final class SeamlessLeftovers {
   private boolean containerOpen;
   private boolean cameraElsewhere;
   private boolean completions;
+  private boolean dead;
 
   /**
    * Notes what a raw packet on its way to the client leaves there.
@@ -95,7 +96,29 @@ public final class SeamlessLeftovers {
       }
     } else if (packetId == more.customChatCompletions()) {
       completions = true;
+    } else if (packetId == more.playerCombatKill()) {
+      try {
+        final ByteBuf in = buf.duplicate();
+        ProtocolUtils.readVarInt(in); // packet id
+        dead |= ProtocolUtils.readVarInt(in) == clientId;
+      } catch (RuntimeException e) {
+        // Malformed: ignore.
+      }
+    } else if (packetId == ids.respawn()) {
+      // A new player object: alive, and the client has closed its container.
+      dead = false;
+      containerOpen = false;
     }
+  }
+
+  /**
+   * Whether the player has died on this server and not respawned: the client shows the death
+   * screen, which only a Respawn takes away.
+   *
+   * @return true if the client's player is dead
+   */
+  public boolean isOwnPlayerDead() {
+    return dead;
   }
 
   /**
@@ -118,6 +141,7 @@ public final class SeamlessLeftovers {
     containerOpen = false;
     cameraElsewhere = false;
     completions = false;
+    dead = false;
   }
 
   /**
@@ -171,42 +195,20 @@ public final class SeamlessLeftovers {
    * @param flags    the shared flags to keep: what the client does itself and the target is
    *                 told of (see {@link SeamlessInput#flags()})
    * @param joinGame the target's JoinGame
+   * @param respawned whether the client has just been sent a Respawn, which gives it a new
+   *                 player object with new entity data
    * @return raw packets, owned by the caller
    */
   public static List<ByteBuf> freshStart(SeamlessPacketIds.Table ids, int clientId, int flags,
-      JoinGamePacket joinGame) {
+      JoinGamePacket joinGame, boolean respawned) {
     final SeamlessPacketIds.Clientbound more = ids.clientbound();
     final List<ByteBuf> packets = new ArrayList<>();
     if (more.clearDialog() >= 0) {
       packets.add(packet(more.clearDialog())); // does nothing unless a dialog is shown
     }
-
-    final ByteBuf data = packet(more.setEntityData());
-    ProtocolUtils.writeVarInt(data, clientId);
-    // index, serializer, value; these eight are laid out alike in every version since 1.20.2
-    data.writeByte(0).writeByte(0).writeByte(flags); // shared flags
-    data.writeByte(1).writeByte(1);
-    ProtocolUtils.writeVarInt(data, 300); // air
-    data.writeByte(7).writeByte(1).writeByte(0); // ticks frozen
-    data.writeByte(8).writeByte(0).writeByte(0); // using an item, riptide
-    final SeamlessPacketIds.Entities entities = ids.entities();
-    final boolean since1219 = entities != null
-        && ids.version().noLessThan(ProtocolVersion.MINECRAFT_1_21_9);
-    if (since1219) {
-      data.writeByte(10).writeByte(17).writeByte(0); // effect particles: none
+    if (!respawned) {
+      packets.add(ownEntityData(ids, clientId, flags));
     }
-    data.writeByte(11).writeByte(8).writeByte(0); // ambient effect
-    data.writeByte(12).writeByte(1).writeByte(0); // arrows
-    data.writeByte(13).writeByte(1).writeByte(0); // stingers
-    data.writeByte(14).writeByte(11).writeByte(0); // sleeping position: none
-    if (since1219) {
-      // The player's own entries were renumbered in 1.21.9; older versions keep theirs.
-      data.writeByte(17).writeByte(3).writeFloat(0f); // absorption
-      data.writeByte(19).writeByte(entities.optionalIntSerializer()).writeByte(0); // shoulders
-      data.writeByte(20).writeByte(entities.optionalIntSerializer()).writeByte(0);
-    }
-    packets.add(data.writeByte(0xFF));
-
     packets.add(SeamlessPacketIds.gameEvent(ids, 11, joinGame.getShowRespawnScreen() ? 0f : 1f,
         Unpooled.buffer())); // immediate respawn
     packets.add(SeamlessPacketIds.gameEvent(ids, 12, joinGame.getDoLimitedCrafting() ? 1f : 0f,
@@ -214,6 +216,46 @@ public final class SeamlessLeftovers {
     packets.add(packet(ids.entityEvent()).writeInt(clientId)
         .writeByte(joinGame.isReducedDebugInfo() ? 22 : 23));
     return packets;
+  }
+
+  /**
+   * The entity data of a new player, as far as the layout is known for the version: a wrong
+   * serializer or index disconnects the client. Health is left out (the target always sends
+   * it), and so is the pose, which the client works out itself.
+   */
+  private static ByteBuf ownEntityData(SeamlessPacketIds.Table ids, int clientId, int flags) {
+    final ProtocolVersion version = ids.version();
+    // The player's own entries were renumbered in 1.21.9. Nothing beyond the entries of every
+    // living entity is written for a version newer than the last one checked against a client.
+    final boolean old = version.lessThan(ProtocolVersion.MINECRAFT_1_21_9);
+    final boolean checked = version.noGreaterThan(ProtocolVersion.MINECRAFT_26_3);
+    final ByteBuf data = packet(ids.clientbound().setEntityData());
+    ProtocolUtils.writeVarInt(data, clientId);
+    // index, serializer, value
+    data.writeByte(0).writeByte(0).writeByte(flags); // shared flags
+    data.writeByte(1).writeByte(1);
+    ProtocolUtils.writeVarInt(data, 300); // air
+    data.writeByte(4).writeByte(8).writeByte(0); // silent
+    data.writeByte(5).writeByte(8).writeByte(0); // no gravity
+    data.writeByte(7).writeByte(1).writeByte(0); // ticks frozen
+    data.writeByte(8).writeByte(0).writeByte(0); // using an item, riptide
+    // effects: a colour until 1.20.5, since then a list of particles
+    data.writeByte(10).writeByte(version.lessThan(ProtocolVersion.MINECRAFT_1_20_5) ? 1
+        : old ? 18 : 17).writeByte(0);
+    data.writeByte(11).writeByte(8).writeByte(0); // ambient effect
+    data.writeByte(12).writeByte(1).writeByte(0); // arrows
+    data.writeByte(13).writeByte(1).writeByte(0); // stingers
+    data.writeByte(14).writeByte(11).writeByte(0); // sleeping position: none
+    if (checked) {
+      data.writeByte(old ? 15 : 17).writeByte(3).writeFloat(0f); // absorption
+    }
+    final SeamlessPacketIds.Entities entities = ids.entities();
+    if (checked && !old && entities != null) {
+      // parrots on the shoulders; NBT before 1.21.9, which is left alone
+      data.writeByte(19).writeByte(entities.optionalIntSerializer()).writeByte(0);
+      data.writeByte(20).writeByte(entities.optionalIntSerializer()).writeByte(0);
+    }
+    return data.writeByte(0xFF);
   }
 
   private static ByteBuf packet(int packetId) {

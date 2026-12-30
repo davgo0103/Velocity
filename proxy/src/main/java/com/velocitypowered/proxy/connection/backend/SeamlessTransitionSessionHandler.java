@@ -25,7 +25,6 @@ import com.velocitypowered.proxy.protocol.MinecraftPacket;
 import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.JoinGamePacket;
 import com.velocitypowered.proxy.protocol.packet.KeepAlivePacket;
-import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.config.StartUpdatePacket;
 import io.netty.buffer.ByteBuf;
 
@@ -39,14 +38,11 @@ public class SeamlessTransitionSessionHandler implements MinecraftSessionHandler
 
   private final VelocityServerConnection serverConn;
   private final SeamlessSwitchController controller;
-  private final BungeeCordMessageResponder bungeecordMessageResponder;
 
   SeamlessTransitionSessionHandler(VelocityServer server, VelocityServerConnection serverConn,
       SeamlessSwitchController controller) {
     this.serverConn = serverConn;
     this.controller = controller;
-    this.bungeecordMessageResponder = new BungeeCordMessageResponder(server,
-        serverConn.getPlayer());
   }
 
   @Override
@@ -84,10 +80,9 @@ public class SeamlessTransitionSessionHandler implements MinecraftSessionHandler
           ConnectionRequestResults.forDisconnect(disconnect, serverConn.getServer()), null);
       return true;
     }
-    if (packet instanceof PluginMessagePacket pluginMessage
-        && bungeecordMessageResponder.process(pluginMessage)) {
-      return true;
-    }
+    // Plugin messages, the BungeeCord channel's included, are buffered like everything else and
+    // handled at the commit, when the target is the player's server: answered now, a "which
+    // server am I on" would name the source.
     if (packet instanceof StartUpdatePacket) {
       // The target goes back to configuration before it ever became the player's server, and
       // what follows is no longer play traffic. Leave the player where they are.

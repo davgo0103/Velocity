@@ -65,6 +65,7 @@ import com.velocitypowered.proxy.connection.backend.RegistryFingerprint;
 import com.velocitypowered.proxy.connection.backend.SeamlessEntityIdRemapper;
 import com.velocitypowered.proxy.connection.backend.SeamlessInput;
 import com.velocitypowered.proxy.connection.backend.SeamlessSwitchController;
+import com.velocitypowered.proxy.connection.backend.SeamlessWorld;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.connection.player.bossbar.BossBarManager;
 import com.velocitypowered.proxy.connection.player.bundle.BundleDelimiterHandler;
@@ -188,6 +189,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @Nullable SeamlessSwitchController seamlessSwitchController;
   private @Nullable SeamlessEntityIdRemapper entityIdRemapper;
   private final SeamlessInput seamlessInput = new SeamlessInput();
+  private @Nullable SeamlessWorld clientWorld;
   private @Nullable VelocityServerConnection seamlessOrphanSource;
   // Fingerprint of the registries the client last received in a configuration phase, and the
   // known packs it reported then (see RegistryFingerprint).
@@ -1391,6 +1393,12 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
    * Switches the connection to the client into config state.
    */
   public void switchToConfigState() {
+    // The client is about to leave PLAY for another reason (a regular switch after a kick, a
+    // reconfiguration); a snapshot flushed into that would be play packets in the wrong state.
+    final SeamlessSwitchController seamless = seamlessSwitchController;
+    if (seamless != null) {
+      seamless.abandon();
+    }
     final VelocityServerConnection targetServer = getConnectionInFlightOrConnectedServer();
     server.getEventManager().fire(new PlayerEnterConfigurationEvent(this, targetServer))
         .completeOnTimeout(null, 5, TimeUnit.SECONDS).thenRunAsync(() -> {
@@ -1497,6 +1505,20 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
 
   public void setEntityIdRemapper(@Nullable SeamlessEntityIdRemapper remapper) {
     this.entityIdRemapper = remapper;
+  }
+
+  /**
+   * Returns the world the client has loaded, as far as it is known: the one of the last
+   * JoinGame or Respawn it was sent.
+   *
+   * @return the client's world, or null if unknown
+   */
+  public @Nullable SeamlessWorld getClientWorld() {
+    return clientWorld;
+  }
+
+  public void setClientWorld(@Nullable SeamlessWorld clientWorld) {
+    this.clientWorld = clientWorld;
   }
 
   /**

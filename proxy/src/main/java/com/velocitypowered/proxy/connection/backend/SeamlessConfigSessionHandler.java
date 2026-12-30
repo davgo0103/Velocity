@@ -33,8 +33,10 @@ import com.velocitypowered.proxy.protocol.netty.MinecraftDecoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftVarintFrameDecoder;
 import com.velocitypowered.proxy.protocol.packet.ClientboundCookieRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ClientboundStoreCookiePacket;
+import com.velocitypowered.proxy.protocol.packet.DialogShowPacket;
 import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.KeepAlivePacket;
+import com.velocitypowered.proxy.protocol.packet.PingIdentifyPacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
@@ -177,6 +179,18 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
   @Override
   public boolean handle(CodeOfConductPacket packet) {
     return downgrade("target server requires accepting a code of conduct", packet);
+  }
+
+  @Override
+  public boolean handle(DialogShowPacket packet) {
+    return downgrade("target server shows a dialog during configuration", packet);
+  }
+
+  @Override
+  public boolean handle(PingIdentifyPacket packet) {
+    // The answer is the same packet; a server that waits for it would wait until the timeout.
+    serverConn.ensureConnected().write(packet);
+    return true;
   }
 
   @Override

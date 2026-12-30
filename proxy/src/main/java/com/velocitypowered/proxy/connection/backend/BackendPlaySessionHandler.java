@@ -184,6 +184,9 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     // The client adopts this JoinGame's entity id, ending any seamless-transfer translation.
     serverConn.getPlayer().setEntityIdRemapper(null);
     serverConn.getPlayer().getSeamlessInput().reset();
+    serverConn.getPlayer().setClientWorld(
+        SeamlessWorld.of(packet, serverConn.getPlayer().getProtocolVersion()));
+    serverConn.getLeftovers().reset();
     serverConn.getPlayer().resetChatIndex();
     serverConn.setEntityId(packet.getEntityId());
     return false; // forward

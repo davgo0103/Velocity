@@ -21,6 +21,8 @@ import com.velocitypowered.api.event.player.PlayerClientLoadedWorldEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.network.ProtocolVersion;
+import com.velocitypowered.api.proxy.ConnectionRequestBuilder;
+import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration.SeamlessTransfersConfig;
 import com.velocitypowered.proxy.connection.ConnectionTypes;
@@ -35,9 +37,12 @@ import com.velocitypowered.proxy.protocol.MinecraftPacket;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.JoinGamePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundPlayerLoadedPacket;
+import com.velocitypowered.proxy.protocol.util.PluginMessageUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.ReferenceCountUtil;
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -195,6 +200,14 @@ public final class SeamlessSwitchController {
     if (current == null || !current.hasCompletedJoin()) {
       return false;
     }
+    if (current.getSeamlessIds() == null) {
+      // Connected before its server took part (a configuration reload): nothing of what it has
+      // put on the client was noted, so there is nothing to clean up with.
+      return false;
+    }
+    if (player.getConnection().pendingConfigurationSwitch) {
+      return false; // the client is on its way out of PLAY already
+    }
     return config.inSameGroup(current.getServerInfo().getName(),
         target.getServerInfo().getName());
   }
@@ -225,6 +238,14 @@ public final class SeamlessSwitchController {
       retryAsSecureChatSwitch();
       return;
     }
+    final SeamlessWorld clientWorld = player.getClientWorld();
+    final SeamlessWorld targetWorld = SeamlessWorld.of(joinGame, player.getProtocolVersion());
+    if (clientWorld != null && targetWorld != null && clientWorld.key().equals(targetWorld.key())
+        && !clientWorld.type().equals(targetWorld.type())) {
+      // The client only builds a new level for a world of another name.
+      retryAsRegularSwitch("its world " + targetWorld.key() + " is of another dimension type");
+      return;
+    }
     this.targetJoinGame = joinGame;
     this.state = State.BUFFERING;
     this.joinGameNanos = System.nanoTime();
@@ -234,6 +255,33 @@ public final class SeamlessSwitchController {
     this.commitTimeoutTask = player.getConnection().eventLoop().schedule(
         () -> commit("timeout"), config.commitTimeoutMs(), TimeUnit.MILLISECONDS);
     scheduleGraceCheck(config.commitGraceMs());
+    registerChannels();
+  }
+
+  /**
+   * Tells the target which plugin channels the proxy and the client listen on, as the regular
+   * switch does when the JoinGame arrives. A backend drops what a plugin sends on a channel the
+   * player has not registered, and plugins like to send right after the join; what they send
+   * while the snapshot is buffered is handled at the commit. (It is all sent again there, for
+   * channels registered in between; a second registration changes nothing.)
+   */
+  private void registerChannels() {
+    final MinecraftConnection smc = target.ensureConnected();
+    final ProtocolVersion version = smc.getProtocolVersion();
+    if (server.getConfiguration().isBungeePluginChannelEnabled()) {
+      smc.delayedWrite(PluginMessageUtil.constructChannelsPacket(version,
+          List.of(BungeeCordMessageResponder.getBungeeCordChannel(version))));
+    }
+    final Collection<ChannelIdentifier> channels =
+        server.getChannelRegistrar().getChannelsForProtocol(version);
+    if (!channels.isEmpty()) {
+      smc.delayedWrite(PluginMessageUtil.constructChannelsPacket(version, channels));
+    }
+    if (!player.getClientsideChannels().isEmpty()) {
+      smc.delayedWrite(PluginMessageUtil.constructChannelsPacket(version,
+          player.getClientsideChannels()));
+    }
+    smc.flush();
   }
 
   /**
@@ -352,15 +400,6 @@ public final class SeamlessSwitchController {
       // needed after all — stop suppressing them for this transfer.
       worldChangeSeen = true;
     }
-    if (!worldChangeSeen && SeamlessPacketIds.isLevelLoadStartEvent(buf, ids)) {
-      // Never let the client see this event during a same-world seamless join: on <=1.21.1 it
-      // opens the "loading terrain" screen unconditionally, even though the shared world is
-      // already loaded, producing an intermittent one-frame flash. BackendPlaySessionHandler
-      // keeps dropping stragglers for a window after the commit. If a Respawn was buffered
-      // (genuine world change), the events pass through instead — the client really reloads.
-      suppressedLoadScreenEvents++;
-      return;
-    }
     buffer.add(buf.retain());
     bufferedTargetPackets++;
     if (state != State.BUFFERING) {
@@ -429,6 +468,11 @@ public final class SeamlessSwitchController {
     if (state != State.BUFFERING || targetJoinGame == null) {
       return;
     }
+    if (player.getConnection().pendingConfigurationSwitch) {
+      // The client is leaving PLAY for another server; nothing of this one may reach it now.
+      abandon();
+      return;
+    }
     state = State.COMMITTING;
     cancel(commitTimeoutTask);
     cancel(graceCheckTask);
@@ -462,8 +506,21 @@ public final class SeamlessSwitchController {
             return;
           }
 
+          // Only now is it certain which world the client has: the source could still send it
+          // elsewhere while the target was buffering.
+          final SeamlessWorld clientWorld = player.getClientWorld();
+          final SeamlessWorld targetWorld =
+              SeamlessWorld.of(targetJoinGame, player.getProtocolVersion());
+          final boolean reload = clientWorld == null || targetWorld == null
+              || !clientWorld.key().equals(targetWorld.key())
+              || (source != null && source.getLeftovers().isOwnPlayerDead());
+          if (reload) {
+            worldChangeSeen = true;
+          } else {
+            dropLoadScreenEvents();
+          }
           final List<MinecraftPacket> handledByProxy =
-              playHandler.doSeamlessSwitch(targetJoinGame, target, buffer);
+              playHandler.doSeamlessSwitch(targetJoinGame, target, buffer, reload);
 
           // The backend may emit further "start waiting for chunks" events late in its join
           // sequence (e.g. a sync plugin's delayed teleport); keep dropping them on the live
@@ -498,9 +555,17 @@ public final class SeamlessSwitchController {
           }
           // Tell the target what the client has long said and will not say again: that it
           // sprints, which keys it holds, that it glides.
-          player.getSeamlessInput().hotSwapped(smc, ids, targetJoinGame.getEntityId(),
-              !worldChangeSeen
-                  || player.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_21_4));
+          final int backendId = targetJoinGame.getEntityId();
+          player.getSeamlessInput().hotSwapped(smc, ids, backendId, !worldChangeSeen
+              || player.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_21_4));
+          // And once more a moment later: a data plugin on the target may hold the player
+          // locked, and drop what he sends, until the source has saved him.
+          smc.eventLoop().schedule(() -> {
+            if (player.getConnectedServer() == target && target.isActive()
+                && !player.getSeamlessInput().awaitsLoaded()) {
+              player.getSeamlessInput().tell(smc, ids, backendId);
+            }
+          }, 1, TimeUnit.SECONDS);
           smc.setAutoReading(true);
 
           state = State.LIVE;
@@ -574,6 +639,16 @@ public final class SeamlessSwitchController {
   }
 
   /**
+   * Gives the attempt up because the client is leaving PLAY for another reason (a regular switch
+   * after a kick, a reconfiguration). The request counts as cancelled, not as a failed
+   * connection: nobody is to be told that the target could not be reached.
+   */
+  public void abandon() {
+    abort(ConnectionRequestResults.plainResult(ConnectionRequestBuilder.Status.CONNECTION_CANCELLED,
+        target.getServer()), null);
+  }
+
+  /**
    * Marks the attempt as downgraded to a regular configuration-state switch. Unlike
    * {@link #abort}, the target connection and result future remain in use by the regular
    * switching flow.
@@ -588,6 +663,29 @@ public final class SeamlessSwitchController {
     cancel(graceCheckTask);
     releaseBuffer();
     player.clearSeamlessSwitchController(this);
+  }
+
+  /**
+   * Takes the "start waiting for chunks" events out of the snapshot of a same-world transfer:
+   * on clients up to 1.21.1 each opens the "loading terrain" screen although the world is
+   * loaded, an intermittent one-frame flash. {@link BackendPlaySessionHandler} keeps dropping
+   * stragglers for a while after the commit. From a Respawn in the join sequence on they stay
+   * (a world change after all; the client really reloads and waits for the event).
+   */
+  private void dropLoadScreenEvents() {
+    final Iterator<Object> packets = buffer.iterator();
+    while (packets.hasNext()) {
+      if (packets.next() instanceof ByteBuf buf) {
+        if (SeamlessPacketIds.peekVarInt(buf) == ids.respawn()) {
+          return;
+        }
+        if (SeamlessPacketIds.isLevelLoadStartEvent(buf, ids)) {
+          packets.remove();
+          buf.release();
+          suppressedLoadScreenEvents++;
+        }
+      }
+    }
   }
 
   private void releaseBuffer() {

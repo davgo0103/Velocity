@@ -43,9 +43,7 @@ class SeamlessInputTest {
       SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_2);
   private final SeamlessInput input = new SeamlessInput();
   private final List<String> toServer = new ArrayList<>();
-  private final List<String> toClient = new ArrayList<>();
   private final MinecraftConnection target = connection(toServer);
-  private final MinecraftConnection client = connection(toClient);
 
   private static MinecraftConnection connection(List<String> written) {
     final MinecraftConnection connection = mock(MinecraftConnection.class);
@@ -67,19 +65,14 @@ class SeamlessInputTest {
     return buf;
   }
 
-  /** A packet from the client; calls back as the session handler does once it is written. */
   private void fromClient(SeamlessPacketIds.Table ids, ByteBuf buf) {
-    if (input.observeServerbound(buf, ids)) {
-      input.forwarded(target, client, ids, BACKEND_ID, CLIENT_ID);
-    }
+    final int before = buf.readerIndex();
+    input.observeServerbound(buf, ids);
+    assertEquals(before, buf.readerIndex());
   }
 
   private void fromClient(ByteBuf buf) {
     fromClient(ids, buf);
-  }
-
-  private void ownFlags(int flags) {
-    input.observeEntityData(packet(0x63, CLIENT_ID, 0, 0, flags, 0xFF), CLIENT_ID);
   }
 
   @Test
@@ -104,47 +97,23 @@ class SeamlessInputTest {
   }
 
   @Test
-  void glidingWaitsUntilTheTargetKnowsThePlayerIsInTheAir() {
-    fromClient(packet(0x2A, CLIENT_ID, 1, 0)); // sprinting
+  void glidingIsNotTold() {
     fromClient(packet(0x2A, CLIENT_ID, 6, 0)); // start fall flying
-    assertEquals(0x88, input.flags());
-
+    fromClient(packet(0x2A, CLIENT_ID, 1, 0)); // start sprinting
+    // the glide bit is the server's to set; without it the client folds its wings
+    assertEquals(0x08, input.flags());
     input.hotSwapped(target, ids, BACKEND_ID, true);
-    fromClient(packet(0x1E, 1, 2, 3, 0)); // a movement the target does not read yet
-    assertTrue(toServer.isEmpty());
-    fromClient(packet(0x00, 5)); // teleport confirmed
-    assertTrue(toServer.isEmpty());
-    fromClient(packet(0x1F, 1, 2, 3, 0)); // in the air
-    // the glide first: any answer to the others would end it on the client
-    assertEquals(List.of("2aac020600", "2aac020100"), toServer);
-    assertTrue(toClient.isEmpty());
-
-    fromClient(packet(0x1F, 1, 2, 3, 0));
-    assertEquals(2, toServer.size()); // told once
+    assertEquals(List.of("2aac020100"), toServer);
   }
 
   @Test
-  void glidingThatEndedOnTheGroundIsEndedOnTheClient() {
-    fromClient(packet(0x2A, CLIENT_ID, 6, 0));
+  void tellsAgainWhatIsStillSo() {
+    fromClient(packet(0x2A, CLIENT_ID, 1, 0));
     input.hotSwapped(target, ids, BACKEND_ID, true);
-    fromClient(packet(0x00, 5));
-    fromClient(packet(0x21, 0x01)); // on the ground
-    assertTrue(toServer.isEmpty());
-    assertEquals(List.of("6307000000ff"), toClient);
-    assertEquals(0, input.flags());
-  }
-
-  @Test
-  void serversEndGliding() {
-    fromClient(packet(0x2A, CLIENT_ID, 6, 0));
-    input.observeEntityData(packet(0x63, 42, 0, 0, 0x00, 0xFF), CLIENT_ID); // someone else
-    input.observeEntityData(packet(0x63, CLIENT_ID, 1, 1, 0x00, 0xFF), CLIENT_ID); // air only
-    assertEquals(0x80, input.flags());
-    ownFlags(0x08);
-    assertEquals(0, input.flags()); // sprinting is what the client says, not the server
-
-    ownFlags(0x80);
-    assertEquals(0x80, input.flags());
+    fromClient(packet(0x2A, CLIENT_ID, 2, 0)); // stopped in the meantime
+    fromClient(packet(0x2B, 0x20)); // and ducked
+    input.tell(target, ids, BACKEND_ID);
+    assertEquals(List.of("2aac020100", "2b20"), toServer);
   }
 
   @Test
@@ -192,10 +161,9 @@ class SeamlessInputTest {
     input.reset();
     fromClient(older, packet(0x26, 0, 0, 0, 0, 0, 0, 0, 0, 0x02));
     fromClient(older, packet(0x25, CLIENT_ID, 8, 0)); // start fall flying
-    assertEquals(0x80, input.flags());
+    fromClient(older, packet(0x25, CLIENT_ID, 3, 0)); // start sprinting
+    assertEquals(0x08, input.flags());
     input.hotSwapped(target, older, BACKEND_ID, true);
-    fromClient(older, packet(0x00, 5));
-    fromClient(older, packet(0x1A, 1, 2, 3, 0));
-    assertEquals(List.of("25ac020800"), toServer);
+    assertEquals(List.of("25ac020300"), toServer);
   }
 }

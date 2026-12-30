@@ -136,7 +136,7 @@ class SeamlessPacketIdsTest {
         ProtocolVersion.MINECRAFT_26_2);
     assertNotNull(v262);
     assertEquals(new SeamlessPacketIds.Clientbound(0x63, 0x6A, 0x3B, 0x29, 0x11, 0x8B, 0x17,
-        0x5D), v262.clientbound());
+        0x5D, 0x44), v262.clientbound());
     assertEquals(new SeamlessPacketIds.Serverbound(0x3E, 0x13, 0x2A, 0x2B, 0x2C, 0x00, 0x1E,
         0x21), v262.serverbound());
     assertEquals(new SeamlessPacketIds.Entities(19, 157, 53, 63, 40), v262.entities());
@@ -158,7 +158,7 @@ class SeamlessPacketIdsTest {
     assertNotNull(v1202);
     // no dialogs yet, and what is called Player Input there steers a vehicle
     assertEquals(new SeamlessPacketIds.Clientbound(0x54, 0x5A, 0x31, 0x21, 0x12, -1, 0x17,
-        0x4E), v1202.clientbound());
+        0x4E, 0x3A), v1202.clientbound());
     assertEquals(new SeamlessPacketIds.Serverbound(-1, 0x0E, 0x21, -1, -1, 0x00, 0x16, 0x19),
         v1202.serverbound());
     assertEquals(8, v1202.playerCommand(6)); // the two shift actions come first

@@ -43,6 +43,7 @@ import com.velocitypowered.proxy.connection.backend.BungeeCordMessageResponder;
 import com.velocitypowered.proxy.connection.backend.SeamlessEntityIdRemapper;
 import com.velocitypowered.proxy.connection.backend.SeamlessLeftovers;
 import com.velocitypowered.proxy.connection.backend.SeamlessPacketIds;
+import com.velocitypowered.proxy.connection.backend.SeamlessWorld;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.connection.forge.legacy.LegacyForgeConstants;
 import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
@@ -592,18 +593,12 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       final SeamlessEntityIdRemapper remapper = player.getEntityIdRemapper();
       // Null unless this server takes part in seamless transfers.
       final SeamlessPacketIds.Table ids = serverConnection.getSeamlessIds();
-      boolean awaited = false;
       if (ids != null) {
         serverConnection.getLeftovers().observeServerbound(buf, ids);
-        awaited = player.getSeamlessInput().observeServerbound(buf, ids);
+        player.getSeamlessInput().observeServerbound(buf, ids);
       }
       final ByteBuf out = remapper != null ? remapper.rewriteServerbound(buf) : buf;
       smc.write(out == buf ? buf.retain() : out);
-      final Integer backendId = serverConnection.getEntityId();
-      if (awaited && backendId != null) {
-        player.getSeamlessInput().forwarded(smc, player.getConnection(), ids, backendId,
-            remapper != null ? remapper.clientId() : backendId);
-      }
     }
   }
 
@@ -690,6 +685,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
    */
   public void handleBackendJoinGame(JoinGamePacket joinGame, VelocityServerConnection destination) {
     final MinecraftConnection serverMc = destination.ensureConnected();
+    player.setClientWorld(SeamlessWorld.of(joinGame, player.getProtocolVersion()));
 
     if (!spawned) {
       // The player wasn't spawned in yet, so we don't need to do anything special. Just send
@@ -799,12 +795,15 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
    * @param joinGame    the target server's JoinGame packet (never sent to the client itself)
    * @param destination the new server we are connecting to
    * @param buffered    the target server's buffered packets, starting after JoinGame
+   * @param reload      whether the client is to be sent the Respawn of a regular switch first:
+   *                    the target puts the player into another world than the client has loaded,
+   *                    or the player is dead
    * @return the buffered packets that the proxy handles itself instead of forwarding (resource
    *     pack requests, plugin messages, cookies, transfers, server data): the caller passes each
    *     to the target's play session handler once that is installed, and releases it
    */
   public List<MinecraftPacket> doSeamlessSwitch(JoinGamePacket joinGame,
-      VelocityServerConnection destination, Deque<Object> buffered) {
+      VelocityServerConnection destination, Deque<Object> buffered, boolean reload) {
     final MinecraftConnection clientConn = player.getConnection();
     final MinecraftConnection serverMc = destination.ensureConnected();
 
@@ -875,10 +874,19 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 8, 0f, Unpooled.buffer()));
       // The game mode is told by the JoinGame the client never sees (game event 3). The target's
       // abilities follow in the snapshot and override what the client derives from it.
+      if (reload) {
+        // Another world, or a death screen to leave: what a regular switch sends after its
+        // JoinGame. The client builds a new level (if the world's name differs) and a new
+        // player, keeps its entity id, and shows the loading screen until the target's chunks
+        // are there.
+        clientConn.delayedWrite(RespawnPacket.fromJoinGame(joinGame));
+        player.setClientWorld(SeamlessWorld.of(joinGame, player.getProtocolVersion()));
+        player.getSeamlessInput().reset();
+      }
       clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 3, joinGame.getGamemode(),
           Unpooled.buffer()));
       SeamlessLeftovers.freshStart(ids, clientEntityId, player.getSeamlessInput().flags(),
-          joinGame).forEach(clientConn::delayedWrite);
+          joinGame, reload).forEach(clientConn::delayedWrite);
     }
 
     // Signed chat acknowledgements must be bridged to the target's empty "last seen" window.
