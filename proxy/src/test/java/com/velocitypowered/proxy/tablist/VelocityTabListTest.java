@@ -42,6 +42,7 @@ import org.mockito.ArgumentCaptor;
 class VelocityTabListTest {
 
   private MinecraftConnection connection;
+  private final UUID self = UUID.randomUUID();
   private VelocityTabList tabList;
 
   @BeforeEach
@@ -49,7 +50,41 @@ class VelocityTabListTest {
     connection = mock(MinecraftConnection.class);
     ConnectedPlayer player = mock(ConnectedPlayer.class);
     when(player.getConnection()).thenReturn(connection);
+    when(player.getUniqueId()).thenReturn(self);
     tabList = new VelocityTabList(player);
+  }
+
+  private void add(UUID uuid, String name) {
+    tabList.addEntry(tabList.buildEntry(new GameProfile(uuid, name, List.of()),
+        null, 0, 0, null, true, 0, true));
+  }
+
+  @Test
+  void clearingOthersKeepsThePlayersOwnEntry() {
+    UUID other = UUID.randomUUID();
+    add(self, "Self");
+    add(other, "Other");
+    clearInvocations(connection);
+
+    tabList.clearOthers();
+
+    assertTrue(tabList.containsEntry(self));
+    assertFalse(tabList.containsEntry(other));
+    ArgumentCaptor<RemovePlayerInfoPacket> packet =
+        ArgumentCaptor.forClass(RemovePlayerInfoPacket.class);
+    verify(connection).delayedWrite(packet.capture());
+    assertEquals(List.of(other), List.copyOf(packet.getValue().getProfilesToRemove()));
+  }
+
+  @Test
+  void clearingOthersSendsNothingWhenThePlayerIsAlone() {
+    add(self, "Self");
+    clearInvocations(connection);
+
+    tabList.clearOthers();
+
+    assertTrue(tabList.containsEntry(self));
+    verifyNoInteractions(connection);
   }
 
   @Test

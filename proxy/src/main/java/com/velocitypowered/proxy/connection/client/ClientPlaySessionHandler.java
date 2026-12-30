@@ -781,8 +781,9 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
 
     // Clear UI leftovers of the previous server. No world-switch packet is sent, so nothing
     // resets the client's HUD state — the tab list, header/footer, boss bars and title carried
-    // over from the previous server must be removed explicitly.
-    player.getTabList().clearAll();
+    // over from the previous server must be removed explicitly. The player's own tab list entry
+    // stays: the client's player keeps reading it, and the target's data is merged into it.
+    player.getTabList().clearOthers();
     player.clearPlayerListHeaderAndFooter();
     for (UUID serverBossBar : serverBossBars) {
       final BossBarPacket deletePacket = new BossBarPacket();
@@ -834,6 +835,10 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       // re-sends its weather in the join sequence when it is raining, overriding the zeros.
       clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 7, 0f, Unpooled.buffer()));
       clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 8, 0f, Unpooled.buffer()));
+      // The game mode is told by the JoinGame the client never sees (game event 3). The target's
+      // abilities follow in the snapshot and override what the client derives from it.
+      clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 3, joinGame.getGamemode(),
+          Unpooled.buffer()));
     }
 
     // Signed chat acknowledgements must be bridged to the target's empty "last seen" window.

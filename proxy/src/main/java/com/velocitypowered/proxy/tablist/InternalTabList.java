@@ -40,4 +40,13 @@ public interface InternalTabList extends TabList {
   }
 
   void clearAllSilent();
+
+  /**
+   * Removes every entry but the player's own. The client's player holds on to the entry it was
+   * first given and reads its game mode from there, so while that player lives on, a new entry
+   * in its place would never be looked at.
+   */
+  default void clearOthers() {
+    clearAll();
+  }
 }

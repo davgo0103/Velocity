@@ -224,6 +224,16 @@ public class VelocityTabList implements InternalTabList {
   }
 
   @Override
+  public void clearOthers() {
+    final List<UUID> others = new ArrayList<>(this.entries.keySet());
+    others.remove(this.player.getUniqueId());
+    if (!others.isEmpty()) {
+      this.connection.delayedWrite(new RemovePlayerInfoPacket(others));
+      others.forEach(this.entries::remove);
+    }
+  }
+
+  @Override
   public void clearAllSilent() {
     this.entries.clear();
   }
