@@ -18,6 +18,7 @@
 package com.velocitypowered.proxy.connection.backend;
 
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent;
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
@@ -157,8 +158,10 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
       final MinecraftConnection smc = serverConn.ensureConnected();
       smc.write(new ResourcePackResponsePacket(
           packet.getId(), packet.getHash(), PlayerResourcePackStatusEvent.Status.ACCEPTED));
-      smc.write(new ResourcePackResponsePacket(
-          packet.getId(), packet.getHash(), PlayerResourcePackStatusEvent.Status.DOWNLOADED));
+      if (smc.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_3)) {
+        smc.write(new ResourcePackResponsePacket(
+            packet.getId(), packet.getHash(), PlayerResourcePackStatusEvent.Status.DOWNLOADED));
+      }
       smc.write(new ResourcePackResponsePacket(
           packet.getId(), packet.getHash(), PlayerResourcePackStatusEvent.Status.SUCCESSFUL));
       return true;

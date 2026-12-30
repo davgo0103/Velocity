@@ -23,10 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
+import com.velocitypowered.proxy.protocol.StateRegistry;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
@@ -53,6 +55,7 @@ class SeamlessInputTest {
       written.add(ByteBufUtil.hexDump((ByteBuf) call.getArgument(0)));
       return null;
     }).when(connection).write(any());
+    when(connection.getState()).thenReturn(StateRegistry.PLAY);
     return connection;
   }
 
@@ -112,8 +115,37 @@ class SeamlessInputTest {
     input.hotSwapped(target, ids, BACKEND_ID, true);
     fromClient(packet(0x2A, CLIENT_ID, 2, 0)); // stopped in the meantime
     fromClient(packet(0x2B, 0x20)); // and ducked
-    input.tell(target, ids, BACKEND_ID);
+    input.tell(target, ids, BACKEND_ID, true);
     assertEquals(List.of("2aac020100", "2b20"), toServer);
+  }
+
+  @Test
+  void doesNotStartSprintingTwice() {
+    fromClient(packet(0x2A, CLIENT_ID, 1, 0));
+    fromClient(packet(0x2B, 0x01));
+    input.hotSwapped(target, ids, BACKEND_ID, true);
+    toServer.clear();
+    // the target has not answered: perhaps it dropped the lot
+    input.tell(target, ids, BACKEND_ID, true);
+    assertEquals(List.of("2b01", "2aac020100"), toServer);
+    toServer.clear();
+    // it has: the flags of the player himself, sprinting among them
+    input.observeEntityData(packet(0x63, 42, 0, 0, 0x08, 0xFF), CLIENT_ID); // someone else
+    input.observeEntityData(packet(0x63, CLIENT_ID, 1, 1, 0x08, 0xFF), CLIENT_ID); // air only
+    input.tell(target, ids, BACKEND_ID, true);
+    assertEquals(List.of("2b01", "2aac020100"), toServer);
+    toServer.clear();
+    input.observeEntityData(packet(0x63, CLIENT_ID, 0, 0, 0x08, 0xFF), CLIENT_ID);
+    input.tell(target, ids, BACKEND_ID, true);
+    assertEquals(List.of("2b01"), toServer); // the keys cost nothing; no second start
+  }
+
+  @Test
+  void tellsNothingToServersThatAreNotInPlay() {
+    fromClient(packet(0x2A, CLIENT_ID, 1, 0));
+    when(target.getState()).thenReturn(StateRegistry.CONFIG);
+    input.hotSwapped(target, ids, BACKEND_ID, true);
+    assertTrue(toServer.isEmpty());
   }
 
   @Test

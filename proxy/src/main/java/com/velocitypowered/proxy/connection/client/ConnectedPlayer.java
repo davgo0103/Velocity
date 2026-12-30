@@ -190,6 +190,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @Nullable SeamlessEntityIdRemapper entityIdRemapper;
   private final SeamlessInput seamlessInput = new SeamlessInput();
   private @Nullable SeamlessWorld clientWorld;
+  private boolean leavingPlay;
   private @Nullable VelocityServerConnection seamlessOrphanSource;
   // Fingerprint of the registries the client last received in a configuration phase, and the
   // known packs it reported then (see RegistryFingerprint).
@@ -1399,6 +1400,8 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
     if (seamless != null) {
       seamless.abandon();
     }
+    // From here on, not only once the event below has run its course.
+    leavingPlay = true;
     final VelocityServerConnection targetServer = getConnectionInFlightOrConnectedServer();
     server.getEventManager().fire(new PlayerEnterConfigurationEvent(this, targetServer))
         .completeOnTimeout(null, 5, TimeUnit.SECONDS).thenRunAsync(() -> {
@@ -1505,6 +1508,22 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
 
   public void setEntityIdRemapper(@Nullable SeamlessEntityIdRemapper remapper) {
     this.entityIdRemapper = remapper;
+  }
+
+  /**
+   * Whether the client has been told to leave PLAY for the configuration state and has not
+   * confirmed it yet. Nothing of a seamless transfer may reach it in between: it would be play
+   * packets for a client in another state. ({@code pendingConfigurationSwitch} of the connection
+   * does not tell: it is set at the same moment but never cleared.)
+   *
+   * @return true from the StartUpdate until the client's acknowledgement
+   */
+  public boolean isLeavingPlay() {
+    return leavingPlay;
+  }
+
+  public void setLeavingPlay(boolean leavingPlay) {
+    this.leavingPlay = leavingPlay;
   }
 
   /**

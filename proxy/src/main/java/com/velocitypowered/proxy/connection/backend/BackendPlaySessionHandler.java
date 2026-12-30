@@ -156,7 +156,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     final SeamlessSwitchController seamlessController =
         serverConn.getPlayer().getSeamlessSwitchController();
     if (seamlessController != null) {
-      seamlessController.abort(null, null);
+      seamlessController.abandon();
     }
     // The configuration state resets the client's entities; the tracked ids are obsolete.
     serverConn.getTrackedEntityIds().clear();

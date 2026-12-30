@@ -478,7 +478,9 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
     final int clientId = remapper != null ? remapper.clientId()
         : backendId != null ? backendId : -1;
     leftovers.observeClientbound(out, packetId, ids, clientId);
-    if (packetId == ids.respawn()) {
+    if (packetId == ids.clientbound().setEntityData()) {
+      proxyPlayer.getSeamlessInput().observeEntityData(out, clientId);
+    } else if (packetId == ids.respawn()) {
       proxyPlayer.getSeamlessInput().observeRespawn(out);
       proxyPlayer.setClientWorld(SeamlessWorld.ofRespawn(out, proxyPlayer.getProtocolVersion()));
     }

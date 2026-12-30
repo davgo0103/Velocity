@@ -199,6 +199,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
 
   @Override
   public void activated() {
+    player.setLeavingPlay(false);
     configSwitchFuture = new CompletableFuture<>();
     Collection<ChannelIdentifier> channels =
         server.getChannelRegistrar().getChannelsForProtocol(player.getProtocolVersion());
@@ -281,8 +282,8 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     final SeamlessPacketIds.Table ids = serverConnection.getSeamlessIds();
     final MinecraftConnection smc = serverConnection.getConnection();
     final Integer backendId = serverConnection.getEntityId();
-    if (ids != null && smc != null && backendId != null
-        && player.getSeamlessInput().awaitsLoaded()) {
+    if (ids != null && smc != null && backendId != null && !smc.isClosed()
+        && smc.getState() == StateRegistry.PLAY && player.getSeamlessInput().awaitsLoaded()) {
       // A hot-swap whose join sequence changed the world: the client says itself that it has
       // loaded, and the target reads the player's input only after that.
       handleGeneric(packet);
@@ -498,6 +499,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       throw new QuietRuntimeException("Not expecting reconfiguration");
     }
     // Complete client switch
+    player.setLeavingPlay(false);
     player.getConnection().setActiveSessionHandler(StateRegistry.CONFIG);
     VelocityServerConnection serverConnection = player.getConnectedServer();
     server.getEventManager()
@@ -580,7 +582,15 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
   public void handleUnknown(ByteBuf buf) {
     VelocityServerConnection serverConnection = player.getConnectedServer();
     if (serverConnection == null) {
-      // No server connection yet, probably transitioning.
+      // No server connection yet, probably transitioning. After a kick the client may still be
+      // showing the server it was on, waiting to be hot-swapped to another: what it does in the
+      // meantime (lets go of sprint, closes a container) still counts.
+      final VelocityServerConnection orphan = player.getSeamlessSource();
+      final SeamlessPacketIds.Table ids = orphan != null ? orphan.getSeamlessIds() : null;
+      if (ids != null) {
+        orphan.getLeftovers().observeServerbound(buf, ids);
+        player.getSeamlessInput().observeServerbound(buf, ids);
+      }
       return;
     }
 

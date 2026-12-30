@@ -19,6 +19,7 @@ package com.velocitypowered.proxy.connection.backend;
 
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
+import com.velocitypowered.proxy.protocol.StateRegistry;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
@@ -53,6 +54,8 @@ public final class SeamlessInput {
   private int keys;
   /** The client reloads its world; the target ignores input until the client says it has. */
   private boolean awaitingLoaded;
+  /** The shared flags the server last sent the player about himself: what it knows of him. */
+  private int serverFlags;
 
   /** Forgets everything: the client has a new player object (JoinGame). */
   public void reset() {
@@ -60,6 +63,7 @@ public final class SeamlessInput {
     shiftCommand = false;
     keys = 0;
     awaitingLoaded = false;
+    serverFlags = 0;
   }
 
   /**
@@ -71,6 +75,27 @@ public final class SeamlessInput {
     // The last byte says what the new player keeps; bit 1 is its entity data and input.
     if (buf.readableBytes() > 1 && (buf.getByte(buf.writerIndex() - 1) & 0x02) == 0) {
       reset();
+    }
+  }
+
+  /**
+   * Notes the shared flags a server sends the player about himself: its answer to being told
+   * that he sprints or ducks. Entries come in ascending order, so the flags lead if they are
+   * there.
+   *
+   * @param buf      the raw Set Entity Data packet as the client gets it; left untouched
+   * @param clientId the entity id the client knows itself by
+   */
+  void observeEntityData(ByteBuf buf, int clientId) {
+    try {
+      final ByteBuf in = buf.duplicate();
+      ProtocolUtils.readVarInt(in); // packet id
+      if (ProtocolUtils.readVarInt(in) == clientId && in.readableBytes() >= 3
+          && in.readUnsignedByte() == 0 && in.readUnsignedByte() == 0) {
+        serverFlags = in.readUnsignedByte();
+      }
+    } catch (RuntimeException e) {
+      // Malformed: ignore.
     }
   }
 
@@ -133,8 +158,9 @@ public final class SeamlessInput {
   public void hotSwapped(MinecraftConnection target, SeamlessPacketIds.Table ids, int backendId,
       boolean clientLoaded) {
     awaitingLoaded = !clientLoaded && (sprinting || shiftCommand || keys != 0);
+    serverFlags = 0; // another server now, which knows nothing yet
     if (clientLoaded) {
-      tell(target, ids, backendId);
+      tell(target, ids, backendId, false);
     }
   }
 
@@ -157,29 +183,36 @@ public final class SeamlessInput {
   public void loaded(MinecraftConnection target, SeamlessPacketIds.Table ids, int backendId) {
     if (awaitingLoaded) {
       awaitingLoaded = false;
-      tell(target, ids, backendId);
+      tell(target, ids, backendId, false);
     }
   }
 
   /**
-   * Tells a server what the client is doing right now. Telling twice does no harm: a server
-   * takes an input it already has for no change.
+   * Tells a server what the client is doing right now.
    *
    * @param target    the connection to the server
    * @param ids       the packet ids of the connection's version
    * @param backendId the entity id the server knows the player by
+   * @param again     whether this is a second telling, in case the first was dropped. The keys
+   *                  are told again as they are (a server takes an input it already has for no
+   *                  change), sprinting and ducking only if the server has not answered with
+   *                  the flag yet: a plugin would see the player start a second time.
    */
-  public void tell(MinecraftConnection target, SeamlessPacketIds.Table ids, int backendId) {
+  public void tell(MinecraftConnection target, SeamlessPacketIds.Table ids, int backendId,
+      boolean again) {
+    if (target.isClosed() || target.getState() != StateRegistry.PLAY) {
+      return; // gone, or back in configuration, where none of these packets exists
+    }
     final SeamlessPacketIds.Serverbound packets = ids.serverbound();
     if (packets.playerInput() >= 0 && keys != 0) {
       final ByteBuf input = Unpooled.buffer();
       ProtocolUtils.writeVarInt(input, packets.playerInput());
       target.delayedWrite(input.writeByte(keys));
     }
-    if (shiftCommand) {
+    if (shiftCommand && !(again && (serverFlags & FLAG_SHIFT) != 0)) {
       target.delayedWrite(command(ids, backendId, PRESS_SHIFT_KEY));
     }
-    if (sprinting) {
+    if (sprinting && !(again && (serverFlags & FLAG_SPRINTING) != 0)) {
       target.delayedWrite(command(ids, backendId, ids.playerCommand(START_SPRINTING)));
     }
     target.flush();

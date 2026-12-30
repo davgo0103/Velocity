@@ -205,7 +205,7 @@ public final class SeamlessSwitchController {
       // put on the client was noted, so there is nothing to clean up with.
       return false;
     }
-    if (player.getConnection().pendingConfigurationSwitch) {
+    if (player.isLeavingPlay()) {
       return false; // the client is on its way out of PLAY already
     }
     return config.inSameGroup(current.getServerInfo().getName(),
@@ -469,7 +469,7 @@ public final class SeamlessSwitchController {
     if (state != State.BUFFERING || targetJoinGame == null) {
       return;
     }
-    if (player.getConnection().pendingConfigurationSwitch) {
+    if (player.isLeavingPlay()) {
       // The client is leaving PLAY for another server; nothing of this one may reach it now.
       abandon();
       return;
@@ -564,7 +564,7 @@ public final class SeamlessSwitchController {
           smc.eventLoop().schedule(() -> {
             if (player.getConnectedServer() == target && target.isActive()
                 && !player.getSeamlessInput().awaitsLoaded()) {
-              player.getSeamlessInput().tell(smc, ids, backendId);
+              player.getSeamlessInput().tell(smc, ids, backendId, true);
             }
           }, 1, TimeUnit.SECONDS);
           smc.setAutoReading(true);
