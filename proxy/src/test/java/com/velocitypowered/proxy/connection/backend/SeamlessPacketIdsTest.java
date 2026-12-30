@@ -66,6 +66,28 @@ class SeamlessPacketIdsTest {
     assertEquals(SeamlessPacketIds.LAYOUT_LEADING_INT, v263.clientboundLayout(0x22)); // event
     assertEquals(SeamlessPacketIds.LAYOUT_VARINT_LIST, v263.clientboundLayout(0x4E));
     assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT, v263.serverboundLayout(0x1A)); // use
+    assertEquals(SeamlessPacketIds.LAYOUT_ENTITY_SOUND, v263.clientboundLayout(0x76));
+  }
+
+  /** An id that is wrong in either mapping would take another entity packet's place. */
+  @Test
+  void entitySoundHasAnIdOfItsOwn() {
+    for (ProtocolVersion version : ProtocolVersion.values()) {
+      final SeamlessPacketIds.Table table = SeamlessPacketIds.forVersion(version);
+      if (table == null) {
+        continue;
+      }
+      int sounds = 0;
+      int others = 0;
+      for (int id = 0; id < 256; id++) {
+        final byte layout = table.clientboundLayout(id);
+        sounds += layout == SeamlessPacketIds.LAYOUT_ENTITY_SOUND ? 1 : 0;
+        others += layout > SeamlessPacketIds.LAYOUT_LEADING_VARINT
+            && layout != SeamlessPacketIds.LAYOUT_ENTITY_SOUND ? 1 : 0;
+      }
+      assertEquals(1, sounds, version.toString());
+      assertEquals(5, others, version.toString());
+    }
   }
 
   @Test

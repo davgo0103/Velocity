@@ -17,6 +17,7 @@
 
 package com.velocitypowered.proxy.connection.backend;
 
+import static com.velocitypowered.proxy.connection.backend.SeamlessPacketIds.LAYOUT_ENTITY_SOUND;
 import static com.velocitypowered.proxy.connection.backend.SeamlessPacketIds.LAYOUT_LEADING_INT;
 import static com.velocitypowered.proxy.connection.backend.SeamlessPacketIds.LAYOUT_LEADING_VARINT;
 import static com.velocitypowered.proxy.connection.backend.SeamlessPacketIds.LAYOUT_NONE;
@@ -35,7 +36,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * <p>A hot-swap sends the client no JoinGame, so the client keeps the entity id it was given by
  * the first server, while the new backend refers to the player by its own id. Packets about the
  * player (entity events such as the operator permission level, attributes, mob effects,
- * knockback, the death screen, riding) would otherwise be ignored by the client. This remapper
+ * knockback, the death screen, riding, sounds that follow the player) would otherwise be ignored
+ * by the client. This remapper
  * swaps the two ids in both directions: the backend's id for the player becomes the client's,
  * and a backend entity that happens to use the client's id is moved onto the backend's player id
  * (which the backend never uses for anything the client sees), so it cannot replace the player
@@ -163,8 +165,33 @@ public final class SeamlessEntityIdRemapper {
       case LAYOUT_TWO_VARINTS -> varInt(in, out) | varInt(in, out);
       case LAYOUT_PASSENGERS -> varInt(in, out) | varIntList(in, out);
       case LAYOUT_VARINT_LIST -> varIntList(in, out);
+      case LAYOUT_ENTITY_SOUND -> {
+        copy(in, out, soundLength(in));
+        yield varInt(in, out);
+      }
       default -> false;
     };
+  }
+
+  /** Length of an Entity Sound's fields ahead of the entity id: the sound and its source. */
+  private static int soundLength(ByteBuf in) {
+    final ByteBuf probe = in.duplicate();
+    if (ProtocolUtils.readVarInt(probe) == 0) { // not a registered sound: written out in place
+      probe.skipBytes(ProtocolUtils.readVarInt(probe)); // name
+      if (probe.readBoolean()) {
+        probe.skipBytes(Float.BYTES); // fixed range
+      }
+    }
+    ProtocolUtils.readVarInt(probe); // source
+    return probe.readerIndex() - in.readerIndex();
+  }
+
+  private static void copy(ByteBuf in, @Nullable ByteBuf out, int length) {
+    if (out != null) {
+      out.writeBytes(in, length);
+    } else {
+      in.skipBytes(length);
+    }
   }
 
   private boolean varInt(ByteBuf in, @Nullable ByteBuf out) {

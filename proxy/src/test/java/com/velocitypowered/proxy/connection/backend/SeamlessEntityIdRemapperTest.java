@@ -42,6 +42,7 @@ class SeamlessEntityIdRemapperTest {
   private static final int REMOVE_ENTITIES = 0x4E;
   private static final int SET_HEALTH = 0x6A;
   private static final int INTERACT = 0x1A;
+  private static final int SOUND_ENTITY = 0x76;
 
   private final SeamlessPacketIds.Table ids =
       SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_3);
@@ -107,6 +108,54 @@ class SeamlessEntityIdRemapperTest {
     ProtocolUtils.readVarInt(remove);
     assertEquals(1, ProtocolUtils.readVarInt(remove));
     assertEquals(BACKEND_ID, ProtocolUtils.readVarInt(remove));
+  }
+
+  @Test
+  void translatesSoundsThatFollowThePlayer() {
+    // A registered sound (id + 1), its source, the entity, then volume, pitch and seed.
+    final ByteBuf registered = varInts(SOUND_ENTITY, 1201, 7, BACKEND_ID);
+    registered.writeFloat(0.4f).writeFloat(1.2f).writeLong(99);
+    ByteBuf out = remapper.rewriteClientbound(registered);
+    assertEquals(SOUND_ENTITY, ProtocolUtils.readVarInt(out));
+    assertEquals(1201, ProtocolUtils.readVarInt(out));
+    assertEquals(7, ProtocolUtils.readVarInt(out));
+    assertSoundOf(CLIENT_ID, out);
+
+    // A sound written out by name, with and without a fixed range.
+    for (boolean ranged : new boolean[] {true, false}) {
+      final ByteBuf named = varInts(SOUND_ENTITY, 0);
+      ProtocolUtils.writeString(named, "space:beep");
+      named.writeBoolean(ranged);
+      if (ranged) {
+        named.writeFloat(24f);
+      }
+      ProtocolUtils.writeVarInt(named, 7);
+      ProtocolUtils.writeVarInt(named, BACKEND_ID);
+      named.writeFloat(0.4f).writeFloat(1.2f).writeLong(99);
+      out = remapper.rewriteClientbound(named);
+      ProtocolUtils.readVarInt(out);
+      assertEquals(0, ProtocolUtils.readVarInt(out));
+      assertEquals("space:beep", ProtocolUtils.readString(out));
+      assertEquals(ranged, out.readBoolean());
+      if (ranged) {
+        assertEquals(24f, out.readFloat());
+      }
+      assertEquals(7, ProtocolUtils.readVarInt(out));
+      assertSoundOf(CLIENT_ID, out);
+    }
+
+    // Neither the sound nor its source is mistaken for an entity.
+    final ByteBuf other = varInts(SOUND_ENTITY, BACKEND_ID, CLIENT_ID, 42);
+    other.writeFloat(1f).writeFloat(1f).writeLong(0);
+    assertSame(other, remapper.rewriteClientbound(other));
+  }
+
+  private static void assertSoundOf(int entityId, ByteBuf out) {
+    assertEquals(entityId, ProtocolUtils.readVarInt(out));
+    assertEquals(0.4f, out.readFloat());
+    assertEquals(1.2f, out.readFloat());
+    assertEquals(99, out.readLong());
+    assertEquals(0, out.readableBytes());
   }
 
   @Test

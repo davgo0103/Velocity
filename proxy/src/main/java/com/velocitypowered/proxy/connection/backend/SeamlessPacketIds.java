@@ -35,6 +35,7 @@ import static com.velocitypowered.api.network.ProtocolVersion.MINECRAFT_26_3;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.packet.ClientboundSoundEntityPacket;
 import com.velocitypowered.proxy.protocol.packet.RespawnPacket;
 import io.netty.buffer.ByteBuf;
 import java.util.EnumMap;
@@ -51,9 +52,9 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * regular switch is used instead), and {@code SeamlessPacketIdsTest} fails the build while any
  * version Velocity supports is missing, so a new Minecraft release cannot silently degrade.</p>
  *
- * <p>The Respawn id is not part of the table: Velocity registers {@link RespawnPacket}
- * encode-only, so its id is looked up from {@link StateRegistry} and can never drift from
- * Velocity's own mapping.</p>
+ * <p>The Respawn and Entity Sound ids are not part of the table: Velocity registers
+ * {@link RespawnPacket} and {@link ClientboundSoundEntityPacket} encode-only, so their ids are
+ * looked up from {@link StateRegistry} and can never drift from Velocity's own mapping.</p>
  */
 public final class SeamlessPacketIds {
 
@@ -71,6 +72,8 @@ public final class SeamlessPacketIds {
   static final byte LAYOUT_PASSENGERS = 5;
   /** Packet layout: a VarInt-prefixed list of VarInt entity ids (Remove Entities). */
   static final byte LAYOUT_VARINT_LIST = 6;
+  /** Packet layout: a sound and its VarInt source, then a VarInt entity id (Entity Sound). */
+  static final byte LAYOUT_ENTITY_SOUND = 7;
 
   private static final Map<ProtocolVersion, Table> TABLES = new EnumMap<>(ProtocolVersion.class);
 
@@ -208,6 +211,9 @@ public final class SeamlessPacketIds {
     clientbound[takeItemEntity] = LAYOUT_TWO_VARINTS;
     clientbound[setPassengers] = LAYOUT_PASSENGERS;
     clientbound[removeEntities] = LAYOUT_VARINT_LIST;
+    clientbound[StateRegistry.PLAY
+        .getProtocolRegistry(ProtocolUtils.Direction.CLIENTBOUND, version)
+        .getPacketId(new ClientboundSoundEntityPacket())] = LAYOUT_ENTITY_SOUND;
     final byte[] serverbound = new byte[256];
     for (int id : serverboundLeadingId) {
       serverbound[id] = LAYOUT_LEADING_VARINT;
