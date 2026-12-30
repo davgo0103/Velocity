@@ -19,7 +19,7 @@ import re
 import sys
 
 VERSIONS = ["1_20_2", "1_20_3", "1_20_5", "1_21", "1_21_2", "1_21_4", "1_21_5", "1_21_6",
-            "1_21_7", "1_21_9", "1_21_11", "26_1", "26_2", "26_3"]
+            "1_21_7", "1_21_9", "1_21_11", "26_1", "26_2", "26_3", "26_4", "26_4_1"]
 
 # Clientbound packets with a dedicated column, in record component order.
 CLIENTBOUND_NAMED = ["ADD_ENTITY", "ADD_EXPERIENCE_ORB", "REMOVE_ENTITIES", "CHUNK_BATCH_FINISHED",
@@ -31,7 +31,8 @@ CLIENTBOUND_LEADING_ID = ["ADD_ENTITY", "ADD_EXPERIENCE_ORB", "SET_ENTITY_DATA",
                           "SET_ENTITY_MOTION", "HURT_ANIMATION", "DAMAGE_EVENT",
                           "PLAYER_COMBAT_KILL", "SET_CAMERA", "MOVE_ENTITY_POS",
                           "MOVE_ENTITY_POS_ROT", "MOVE_ENTITY_ROT", "ROTATE_HEAD",
-                          "TELEPORT_ENTITY", "ENTITY_POSITION_SYNC", "SET_EQUIPMENT"]
+                          "TELEPORT_ENTITY", "ENTITY_POSITION_SYNC", "SET_EQUIPMENT",
+                          "ADD_ENTITY_MOTION"]
 # Serverbound packets whose first field is a VarInt entity id.
 SERVERBOUND_LEADING_ID = ["INTERACT", "ATTACK", "SPECTATE_ENTITY", "PLAYER_COMMAND",
                           "PICK_ITEM_FROM_ENTITY"]

@@ -67,6 +67,20 @@ class SeamlessPacketIdsTest {
     assertEquals(SeamlessPacketIds.LAYOUT_VARINT_LIST, v263.clientboundLayout(0x4E));
     assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT, v263.serverboundLayout(0x1A)); // use
     assertEquals(SeamlessPacketIds.LAYOUT_ENTITY_SOUND, v263.clientboundLayout(0x76));
+
+    // 26.4 sends knockback as a packet of its own, near the start of the list.
+    for (ProtocolVersion version : new ProtocolVersion[] {
+        ProtocolVersion.MINECRAFT_26_4, ProtocolVersion.MINECRAFT_26_4_1}) {
+      final SeamlessPacketIds.Table v264 = SeamlessPacketIds.forVersion(version);
+      assertNotNull(v264);
+      assertEquals(0x4F, v264.removeEntities());
+      assertEquals(0x0C, v264.chunkBatchFinished());
+      assertEquals(0x28, v264.gameEvent());
+      assertEquals(0x55, v264.respawn());
+      assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT, v264.clientboundLayout(0x02));
+      assertEquals(SeamlessPacketIds.LAYOUT_LEADING_INT, v264.clientboundLayout(0x23)); // event
+      assertEquals(SeamlessPacketIds.LAYOUT_ENTITY_SOUND, v264.clientboundLayout(0x77));
+    }
   }
 
   /** An id that is wrong in either mapping would take another entity packet's place. */
@@ -101,6 +115,8 @@ class SeamlessPacketIdsTest {
     assertEquals(0x8A, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_1).waypoint());
     assertEquals(0x8A, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_2).waypoint());
     assertEquals(0x8D, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_3).waypoint());
+    assertEquals(0x8E, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_4).waypoint());
+    assertEquals(0x8E, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_4_1).waypoint());
   }
 
   @Test

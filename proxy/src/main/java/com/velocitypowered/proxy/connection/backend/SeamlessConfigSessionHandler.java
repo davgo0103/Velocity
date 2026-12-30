@@ -43,6 +43,7 @@ import com.velocitypowered.proxy.protocol.packet.config.FinishedUpdatePacket;
 import com.velocitypowered.proxy.protocol.packet.config.KnownPacksPacket;
 import com.velocitypowered.proxy.protocol.packet.config.RegistrySyncPacket;
 import com.velocitypowered.proxy.protocol.packet.config.TagsUpdatePacket;
+import com.velocitypowered.proxy.protocol.util.PluginMessageUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.util.ReferenceCountUtil;
@@ -82,7 +83,7 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public void activated() {
-    // The backend expects the client brand during configuration; replay the stored one.
+    // The backend expects the client brand and mod list during configuration; replay them.
     final ConnectedPlayer player = serverConn.getPlayer();
     final String brand = player.getClientBrand();
     if (brand != null) {
@@ -90,6 +91,11 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
       ProtocolUtils.writeString(buf, brand);
       // Seamless transfers require 1.20.2+, where the brand channel is always "minecraft:brand".
       serverConn.ensureConnected().write(new PluginMessagePacket("minecraft:brand", buf));
+    }
+    final byte[] modList = player.getClientModList(); // 26.4+
+    if (modList != null) {
+      serverConn.ensureConnected().write(new PluginMessagePacket(PluginMessageUtil.MOD_LIST_CHANNEL,
+          Unpooled.wrappedBuffer(modList)));
     }
   }
 
