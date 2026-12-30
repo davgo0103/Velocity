@@ -162,7 +162,7 @@ public final class SeamlessSwitchController {
   public static boolean isEligible(VelocityServer server, ConnectedPlayer player,
       VelocityServerConnection target) {
     final SeamlessTransfersConfig config = server.getConfiguration().getSeamlessTransfersConfig();
-    if (!config.enabled()) {
+    if (!config.enabled() || target.isSeamlessDisallowed()) {
       return false;
     }
     if (player.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_20_2)) {
@@ -347,6 +347,7 @@ public final class SeamlessSwitchController {
 
     final VelocityServerConnection retry = new VelocityServerConnection(target.getServer(),
         source != null ? source.getServer() : null, player, server);
+    retry.disallowSeamless();
     if (!player.replaceConnectionInFlight(target, retry)) {
       resultFuture.complete(ConnectionRequestResults.forDisconnect(
           ConnectionMessages.INTERNAL_SERVER_CONNECTION_ERROR, target.getServer()));

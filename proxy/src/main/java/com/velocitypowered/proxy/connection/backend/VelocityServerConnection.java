@@ -87,6 +87,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   private SeamlessPacketIds.@Nullable Table seamlessIds;
   private boolean seamlessIdsResolved;
   private boolean clientIdentitySent;
+  private boolean seamlessDisallowed;
   private @MonotonicNonNull Integer entityId;
 
   /**
@@ -385,6 +386,21 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
 
   void setClientIdentitySent() {
     this.clientIdentitySent = true;
+  }
+
+  /**
+   * Whether this connection must use the regular switch: it is the second try of a transfer
+   * that began as a seamless one and was found unfit. Without this the second try would begin
+   * as a seamless one again, for ever.
+   *
+   * @return true if no seamless transfer may be attempted on this connection
+   */
+  boolean isSeamlessDisallowed() {
+    return seamlessDisallowed;
+  }
+
+  void disallowSeamless() {
+    this.seamlessDisallowed = true;
   }
 
   /**
