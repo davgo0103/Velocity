@@ -37,6 +37,7 @@ import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.ClientboundSoundEntityPacket;
 import com.velocitypowered.proxy.protocol.packet.RespawnPacket;
+import com.velocitypowered.proxy.protocol.packet.config.ClientboundServerLinksPacket;
 import io.netty.buffer.ByteBuf;
 import java.util.EnumMap;
 import java.util.Map;
@@ -152,12 +153,13 @@ public final class SeamlessPacketIds {
    * @param gameEvent          clientbound Game Event
    * @param playerChat         clientbound Player Chat
    * @param respawn            clientbound Respawn (from {@link StateRegistry})
+   * @param waypoint           clientbound Waypoint, or -1 (before 1.21.6)
    * @param clientboundLayouts entity-id layout of each clientbound packet id
    * @param serverboundLayouts entity-id layout of each serverbound packet id
    */
   public record Table(int addEntity, int addExperienceOrb, int removeEntities,
                       int chunkBatchFinished, int gameEvent, int playerChat, int respawn,
-                      byte[] clientboundLayouts, byte[] serverboundLayouts) {
+                      int waypoint, byte[] clientboundLayouts, byte[] serverboundLayouts) {
 
     /**
      * Returns the entity-id layout of a clientbound packet.
@@ -221,8 +223,12 @@ public final class SeamlessPacketIds {
     final int respawn = StateRegistry.PLAY
         .getProtocolRegistry(ProtocolUtils.Direction.CLIENTBOUND, version)
         .getPacketId(new RespawnPacket());
+    // Not a packet Velocity knows, but it directly follows Server Links in every version so far.
+    final int waypoint = version.lessThan(MINECRAFT_1_21_6) ? -1 : StateRegistry.PLAY
+        .getProtocolRegistry(ProtocolUtils.Direction.CLIENTBOUND, version)
+        .getPacketId(new ClientboundServerLinksPacket()) + 1;
     TABLES.put(version, new Table(addEntity, addExperienceOrb, removeEntities, chunkBatchFinished,
-        gameEvent, playerChat, respawn, clientbound, serverbound));
+        gameEvent, playerChat, respawn, waypoint, clientbound, serverbound));
   }
 
   /**

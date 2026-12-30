@@ -31,7 +31,9 @@
 9. **遊戲模式**:客戶端的旁觀者穿牆與 F3+N 看的是「自己在 tab 清單的那一筆」,而且只認最初
    拿到的那筆。所以清 tab 時保留玩家自己,讓目標的資料更新進去;另外補送目標的遊戲模式
    (game event 3),因為它原本寫在沒送出的 JoinGame 裡。
-10. **天氣歸零**:換手前送雨量 / 雷電等級 0,目標若在下雨會在 join 時重送自己的天氣。
+10. **定位條(1.21.6+)**:經驗條上其他玩家的定位點跟著連線走、不跟世界走,只有收到移除封包
+    才會消失。proxy 記住來源伺服器加過哪些(`SeamlessWaypoints`),換手時逐一移除。
+11. **天氣歸零**:換手前送雨量 / 雷電等級 0,目標若在下雨會在 join 時重送自己的天氣。
 
 ## 前提條件(缺一不可)
 
@@ -134,6 +136,7 @@ suppressedLoadScreenEvents=1, worldChange=false, droppedSourcePackets=0
 | `connection/backend/SeamlessTransitionSessionHandler.java` | 緩衝目標 play 封包 |
 | `connection/backend/SeamlessPacketIds.java` | 依協定版本查表選封包 id(產生的表) |
 | `connection/backend/SeamlessEntityIdRemapper.java` | 玩家 entity id 雙向對調 |
+| `connection/backend/SeamlessWaypoints.java` | 記錄並清除來源伺服器的定位點 |
 | `protocol/packet/chat/ChatQueue.java` | 聊天已讀確認橋接 |
 | `scripts/seamless-packet-ids.py` | 從 ViaVersion 產生封包 id 表 |
 | `connection/client/ClientPlaySessionHandler.java` | `doSeamlessSwitch()`(清理 + 快照 flush) |

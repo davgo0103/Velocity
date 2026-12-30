@@ -90,6 +90,19 @@ class SeamlessPacketIdsTest {
     }
   }
 
+  /** The ids in the clients' own packet lists. */
+  @Test
+  void waypointMatchesKnownIds() {
+    assertEquals(-1, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_5).waypoint());
+    assertEquals(0x83, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_6).waypoint());
+    assertEquals(0x83, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_7).waypoint());
+    assertEquals(0x88, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_9).waypoint());
+    assertEquals(0x88, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_11).waypoint());
+    assertEquals(0x8A, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_1).waypoint());
+    assertEquals(0x8A, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_2).waypoint());
+    assertEquals(0x8D, SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_26_3).waypoint());
+  }
+
   @Test
   void recognizesLevelLoadStartEvent() {
     final SeamlessPacketIds.Table ids = SeamlessPacketIds.forVersion(

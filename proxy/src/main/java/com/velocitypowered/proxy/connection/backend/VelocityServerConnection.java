@@ -80,6 +80,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   // grow it without limit; a player realistically sees a few thousand entities at most.
   private static final int MAX_TRACKED_ENTITY_IDS = 1 << 14;
   private final IntSet trackedEntityIds = new IntOpenHashSet();
+  private final SeamlessWaypoints waypoints = new SeamlessWaypoints();
   // Registries the backend synchronizes during its configuration phase (seamless transfers).
   private @Nullable RegistryFingerprint registryFingerprint;
   private long suppressLoadScreenUntilNanos;
@@ -362,6 +363,15 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   }
 
   /**
+   * Returns the locator bar waypoints this server has put on the client.
+   *
+   * @return the live waypoints
+   */
+  public SeamlessWaypoints getWaypoints() {
+    return waypoints;
+  }
+
+  /**
    * Returns the seamless-transfer packet ids for this connection, or null when this server can
    * never take part in a seamless transfer (feature disabled, server in no group, or protocol
    * version unsupported) — in which case no per-packet seamless work is done at all.
@@ -411,7 +421,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
 
   /**
    * Seamless-transfer processing of a raw packet this server sends to the client: translates
-   * the player's entity id (after a hot-swap), tracks spawned entities for ghost cleanup and
+   * the player's entity id (after a hot-swap), tracks spawned entities and waypoints for cleanup and
    * counts signed chat messages for the acknowledgement bridge.
    *
    * @param buf the raw packet; ownership is taken over
@@ -431,6 +441,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
       }
     }
     trackEntityIds(out, ids);
+    waypoints.observe(out, ids);
     if (SeamlessPacketIds.peekVarInt(out) == ids.playerChat()) {
       if (SeamlessPacketIds.isSignedPlayerChat(out, ids, proxyPlayer.getProtocolVersion())) {
         proxyPlayer.getChatQueue().onBackendSignedMessage();

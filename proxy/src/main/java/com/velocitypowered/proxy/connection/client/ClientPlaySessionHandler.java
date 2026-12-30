@@ -829,6 +829,8 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
           }
           clientConn.delayedWrite(removeGhosts);
         }
+        // So do its locator bar waypoints; the target adds its own in the snapshot or later.
+        previous.getWaypoints().removeAll(ids).forEach(clientConn::delayedWrite);
       }
       // Weather is world state the client keeps as well: clear it (rain level and thunder level
       // game events, 7 and 8). The client does not advance these on its own, and the target
