@@ -72,6 +72,11 @@ public final class SeamlessWaypoints {
     }
   }
 
+  /** Forgets every waypoint: the client has rebuilt its connection state. */
+  void forgetAll() {
+    shown.clear();
+  }
+
   /**
    * Forgets every waypoint and returns the packets that take them off the client.
    *

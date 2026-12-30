@@ -63,6 +63,7 @@ import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.MinecraftConnectionAssociation;
 import com.velocitypowered.proxy.connection.backend.RegistryFingerprint;
 import com.velocitypowered.proxy.connection.backend.SeamlessEntityIdRemapper;
+import com.velocitypowered.proxy.connection.backend.SeamlessInput;
 import com.velocitypowered.proxy.connection.backend.SeamlessSwitchController;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.connection.player.bossbar.BossBarManager;
@@ -186,6 +187,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @Nullable VelocityServerConnection connectionInFlight;
   private @Nullable SeamlessSwitchController seamlessSwitchController;
   private @Nullable SeamlessEntityIdRemapper entityIdRemapper;
+  private final SeamlessInput seamlessInput = new SeamlessInput();
   private @Nullable VelocityServerConnection seamlessOrphanSource;
   // Fingerprint of the registries the client last received in a configuration phase, and the
   // known packs it reported then (see RegistryFingerprint).
@@ -1495,6 +1497,15 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
 
   public void setEntityIdRemapper(@Nullable SeamlessEntityIdRemapper remapper) {
     this.entityIdRemapper = remapper;
+  }
+
+  /**
+   * Returns what the client last told a server about its own doing, for seamless transfers.
+   *
+   * @return the input state
+   */
+  public SeamlessInput getSeamlessInput() {
+    return seamlessInput;
   }
 
   /**

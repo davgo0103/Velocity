@@ -41,6 +41,7 @@ import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
 import com.velocitypowered.proxy.connection.backend.BackendConnectionPhases;
 import com.velocitypowered.proxy.connection.backend.BungeeCordMessageResponder;
 import com.velocitypowered.proxy.connection.backend.SeamlessEntityIdRemapper;
+import com.velocitypowered.proxy.connection.backend.SeamlessLeftovers;
 import com.velocitypowered.proxy.connection.backend.SeamlessPacketIds;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.connection.forge.legacy.LegacyForgeConstants;
@@ -53,18 +54,24 @@ import com.velocitypowered.proxy.protocol.packet.AvailableCommandsPacket;
 import com.velocitypowered.proxy.protocol.packet.BossBarPacket;
 import com.velocitypowered.proxy.protocol.packet.BundleDelimiterPacket;
 import com.velocitypowered.proxy.protocol.packet.ClientSettingsPacket;
+import com.velocitypowered.proxy.protocol.packet.ClientboundCookieRequestPacket;
+import com.velocitypowered.proxy.protocol.packet.ClientboundStoreCookiePacket;
 import com.velocitypowered.proxy.protocol.packet.JoinGamePacket;
 import com.velocitypowered.proxy.protocol.packet.KeepAlivePacket;
 import com.velocitypowered.proxy.protocol.packet.LegacyPlayerListItemPacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.RemovePlayerInfoPacket;
+import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
+import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
 import com.velocitypowered.proxy.protocol.packet.RespawnPacket;
+import com.velocitypowered.proxy.protocol.packet.ServerDataPacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundCookieResponsePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundPlayerLoadedPacket;
 import com.velocitypowered.proxy.protocol.packet.TabCompleteRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.TabCompleteResponsePacket;
 import com.velocitypowered.proxy.protocol.packet.TabCompleteResponsePacket.Offer;
+import com.velocitypowered.proxy.protocol.packet.TransferPacket;
 import com.velocitypowered.proxy.protocol.packet.UpsertPlayerInfoPacket;
 import com.velocitypowered.proxy.protocol.packet.chat.ChatAcknowledgementPacket;
 import com.velocitypowered.proxy.protocol.packet.chat.ChatHandler;
@@ -205,6 +212,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     player.discardChatQueue();
     // Leaving PLAY: the client will adopt the next JoinGame's entity id.
     player.setEntityIdRemapper(null);
+    player.getSeamlessInput().reset();
     player.resetChatIndex();
     PluginMessagePacket message;
     while ((message = loginPluginMessages.poll()) != null) {
@@ -268,6 +276,17 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     if (!serverConnection.isClientLoaded()) {
       serverConnection.setClientLoaded(true);
       server.getEventManager().fireAndForget(new PlayerClientLoadedWorldEvent(player));
+    }
+    final SeamlessPacketIds.Table ids = serverConnection.getSeamlessIds();
+    final MinecraftConnection smc = serverConnection.getConnection();
+    final Integer backendId = serverConnection.getEntityId();
+    if (ids != null && smc != null && backendId != null
+        && player.getSeamlessInput().awaitsLoaded()) {
+      // A hot-swap whose join sequence changed the world: the client says itself that it has
+      // loaded, and the target reads the player's input only after that.
+      handleGeneric(packet);
+      player.getSeamlessInput().loaded(smc, ids, backendId);
+      return true;
     }
     return false;
   }
@@ -571,8 +590,20 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
         && smc.getState() == StateRegistry.PLAY;
     if (stateAllowsForward) {
       final SeamlessEntityIdRemapper remapper = player.getEntityIdRemapper();
+      // Null unless this server takes part in seamless transfers.
+      final SeamlessPacketIds.Table ids = serverConnection.getSeamlessIds();
+      boolean awaited = false;
+      if (ids != null) {
+        serverConnection.getLeftovers().observeServerbound(buf, ids);
+        awaited = player.getSeamlessInput().observeServerbound(buf, ids);
+      }
       final ByteBuf out = remapper != null ? remapper.rewriteServerbound(buf) : buf;
       smc.write(out == buf ? buf.retain() : out);
+      final Integer backendId = serverConnection.getEntityId();
+      if (awaited && backendId != null) {
+        player.getSeamlessInput().forwarded(smc, player.getConnection(), ids, backendId,
+            remapper != null ? remapper.clientId() : backendId);
+      }
     }
   }
 
@@ -684,6 +715,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     // The client received this JoinGame (or the respawn built from it), so it now uses the
     // backend's entity id itself: any translation left by a seamless transfer is obsolete.
     player.setEntityIdRemapper(null);
+    player.getSeamlessInput().reset();
     player.resetChatIndex();
     if (player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_2)) {
       player.getBossBarManager().sendBossBars();
@@ -767,9 +799,12 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
    * @param joinGame    the target server's JoinGame packet (never sent to the client itself)
    * @param destination the new server we are connecting to
    * @param buffered    the target server's buffered packets, starting after JoinGame
+   * @return the buffered packets that the proxy handles itself instead of forwarding (resource
+   *     pack requests, plugin messages, cookies, transfers, server data): the caller passes each
+   *     to the target's play session handler once that is installed, and releases it
    */
-  public void doSeamlessSwitch(JoinGamePacket joinGame, VelocityServerConnection destination,
-      Deque<Object> buffered) {
+  public List<MinecraftPacket> doSeamlessSwitch(JoinGamePacket joinGame,
+      VelocityServerConnection destination, Deque<Object> buffered) {
     final MinecraftConnection clientConn = player.getConnection();
     final MinecraftConnection serverMc = destination.ensureConnected();
 
@@ -829,8 +864,9 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
           }
           clientConn.delayedWrite(removeGhosts);
         }
-        // So do its locator bar waypoints; the target adds its own in the snapshot or later.
-        previous.getWaypoints().removeAll(ids).forEach(clientConn::delayedWrite);
+        // So does everything else that only it could take away again (waypoints, scoreboard
+        // objectives, an open container); the target adds its own in the snapshot or later.
+        previous.getLeftovers().removeAll(ids, clientEntityId).forEach(clientConn::delayedWrite);
       }
       // Weather is world state the client keeps as well: clear it (rain level and thunder level
       // game events, 7 and 8). The client does not advance these on its own, and the target
@@ -841,6 +877,8 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
       // abilities follow in the snapshot and override what the client derives from it.
       clientConn.delayedWrite(SeamlessPacketIds.gameEvent(ids, 3, joinGame.getGamemode(),
           Unpooled.buffer()));
+      SeamlessLeftovers.freshStart(ids, clientEntityId, player.getSeamlessInput().flags(),
+          joinGame).forEach(clientConn::delayedWrite);
     }
 
     // Signed chat acknowledgements must be bridged to the target's empty "last seen" window.
@@ -848,10 +886,21 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
 
     // Stream the buffered snapshot to the client. The client keeps its rendered world; these
     // packets (position, chunks, entity spawns, inventory, ...) update it in place.
+    final List<MinecraftPacket> handledByProxy = new ArrayList<>();
     Object msg;
     while ((msg = buffered.poll()) != null) {
       if (msg instanceof ByteBuf raw) {
         msg = destination.processSeamlessClientbound(raw);
+      } else if (msg instanceof ResourcePackRequestPacket
+          || msg instanceof RemoveResourcePackPacket || msg instanceof PluginMessagePacket
+          || msg instanceof ServerDataPacket || msg instanceof TransferPacket
+          || msg instanceof ClientboundStoreCookiePacket
+          || msg instanceof ClientboundCookieRequestPacket
+          || msg instanceof TabCompleteResponsePacket) {
+        // Not world state, and on a live connection the proxy never forwards these as they are:
+        // it fires events for them, rewrites them or keeps books (applied resource packs).
+        handledByProxy.add((MinecraftPacket) msg);
+        continue;
       } else if (msg instanceof BundleDelimiterPacket) {
         player.getBundleHandler().toggleBundleSession();
       } else if (msg instanceof UpsertPlayerInfoPacket upsert) {
@@ -899,6 +948,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
     serverMc.flush();
 
     destination.completeJoin();
+    return handledByProxy;
   }
 
   /**

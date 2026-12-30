@@ -32,10 +32,19 @@ CLIENTBOUND_LEADING_ID = ["ADD_ENTITY", "ADD_EXPERIENCE_ORB", "SET_ENTITY_DATA",
                           "PLAYER_COMBAT_KILL", "SET_CAMERA", "MOVE_ENTITY_POS",
                           "MOVE_ENTITY_POS_ROT", "MOVE_ENTITY_ROT", "ROTATE_HEAD",
                           "TELEPORT_ENTITY", "ENTITY_POSITION_SYNC", "SET_EQUIPMENT",
-                          "ADD_ENTITY_MOTION"]
+                          "ADD_ENTITY_MOTION", "ANIMATE", "SWING_ANIMATION"]
 # Serverbound packets whose first field is a VarInt entity id.
-SERVERBOUND_LEADING_ID = ["INTERACT", "ATTACK", "SPECTATE_ENTITY", "PLAYER_COMMAND",
-                          "PICK_ITEM_FROM_ENTITY"]
+SERVERBOUND_LEADING_ID = ["INTERACT", "ATTACK", "PLAYER_COMMAND", "PICK_ITEM_FROM_ENTITY"]
+# More packets with a dedicated column, in the order of SeamlessPacketIds.table(); -1 where a
+# version has none. "A|B" is a packet that was renamed.
+CLIENTBOUND_OTHER = ["SET_ENTITY_DATA", "SET_OBJECTIVE", "OPEN_SCREEN",
+                     "HORSE_SCREEN_OPEN|MOUNT_SCREEN_OPEN", "CONTAINER_CLOSE", "CLEAR_DIALOG",
+                     "CUSTOM_CHAT_COMPLETIONS", "SET_CAMERA"]
+SERVERBOUND_OTHER = ["SPECTATE_ENTITY|SPECTATOR_ACTION", "CONTAINER_CLOSE", "PLAYER_COMMAND",
+                     "PLAYER_INPUT", "PLAYER_LOADED", "ACCEPT_TELEPORTATION", "MOVE_PLAYER_POS",
+                     "MOVE_PLAYER_POS_ROT", "MOVE_PLAYER_ROT", "MOVE_PLAYER_STATUS_ONLY"]
+# Names that meant another packet before this version (PLAYER_INPUT steered a vehicle).
+SINCE = {"PLAYER_INPUT": "1_21_2"}
 
 
 def load(root, kind, version):
@@ -50,8 +59,20 @@ def load(root, kind, version):
     return {name: ordinal for ordinal, name in enumerate(names)}
 
 
-def hex_id(table, name):
-    return "0x%02X" % table[name] if name in table else "-1"
+def hex_id(table, name, version=None):
+    if version is not None and name in SINCE \
+            and VERSIONS.index(version) < VERSIONS.index(SINCE[name]):
+        return "-1"
+    for alias in name.split("|"):
+        if alias in table:
+            return "0x%02X" % table[alias]
+    return "-1"
+
+
+def columns(table, names, version):
+    cells = [hex_id(table, name, version) for name in names]
+    lines = [", ".join(cells[i:i + 9]) for i in range(0, len(cells), 9)]
+    return "ids(" + ",\n            ".join(lines) + ")"
 
 
 def ids(table, names):
@@ -69,7 +90,9 @@ def main():
         named = ", ".join(hex_id(clientbound, name) for name in CLIENTBOUND_NAMED)
         print(f"    table(MINECRAFT_{version}, {named},")
         print(f"        {ids(clientbound, CLIENTBOUND_LEADING_ID)},")
-        print(f"        {ids(serverbound, SERVERBOUND_LEADING_ID)});")
+        print(f"        {ids(serverbound, SERVERBOUND_LEADING_ID)},")
+        print(f"        {columns(clientbound, CLIENTBOUND_OTHER, version)},")
+        print(f"        {columns(serverbound, SERVERBOUND_OTHER, version)});")
 
 
 if __name__ == "__main__":

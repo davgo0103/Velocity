@@ -119,6 +119,10 @@ public class JoinGamePacket implements MinecraftPacket {
     return reducedDebugInfo;
   }
 
+  public boolean getShowRespawnScreen() {
+    return showRespawnScreen;
+  }
+
   public void setReducedDebugInfo(boolean reducedDebugInfo) {
     this.reducedDebugInfo = reducedDebugInfo;
   }

@@ -160,6 +160,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     }
     // The configuration state resets the client's entities; the tracked ids are obsolete.
     serverConn.getTrackedEntityIds().clear();
+    serverConn.getLeftovers().reset();
     MinecraftConnection smc = serverConn.ensureConnected();
     smc.setAutoReading(false);
     // Even when not auto reading messages are still decoded. Decode them with the correct state
@@ -182,6 +183,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     packet.setOnlineMode(serverConn.getPlayer().isOnlineMode());
     // The client adopts this JoinGame's entity id, ending any seamless-transfer translation.
     serverConn.getPlayer().setEntityIdRemapper(null);
+    serverConn.getPlayer().getSeamlessInput().reset();
     serverConn.getPlayer().resetChatIndex();
     serverConn.setEntityId(packet.getEntityId());
     return false; // forward

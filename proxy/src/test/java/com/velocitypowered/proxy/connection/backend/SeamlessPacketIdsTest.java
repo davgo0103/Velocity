@@ -100,8 +100,80 @@ class SeamlessPacketIdsTest {
             && layout != SeamlessPacketIds.LAYOUT_ENTITY_SOUND ? 1 : 0;
       }
       assertEquals(1, sounds, version.toString());
-      assertEquals(5, others, version.toString());
+      // event, link, take item, passengers, remove; and add entity and its data
+      assertEquals(7, others, version.toString());
     }
+  }
+
+  /**
+   * Entity types and serializers are kept by hand and move in nearly every release. A version
+   * without them would quietly lose the rewrites of the ids inside entity packets.
+   */
+  @Test
+  void everySupportedVersionKnowsItsEntities() {
+    for (ProtocolVersion version : ProtocolVersion.values()) {
+      final SeamlessPacketIds.Table table = SeamlessPacketIds.forVersion(version);
+      if (table == null) {
+        continue;
+      }
+      final SeamlessPacketIds.Entities entities = table.entities();
+      assertNotNull(entities, "SeamlessPacketIds has no entities() line for " + version);
+      assertEquals(SeamlessPacketIds.LAYOUT_ADD_ENTITY,
+          table.clientboundLayout(table.addEntity()), version.toString());
+      assertEquals(SeamlessPacketIds.LAYOUT_ENTITY_DATA,
+          table.clientboundLayout(table.clientbound().setEntityData()), version.toString());
+      // 20 from 1.20.5 until the NBT serializer ahead of it went away in 1.21.9
+      assertEquals(version.noLessThan(ProtocolVersion.MINECRAFT_1_20_5)
+          && version.lessThan(ProtocolVersion.MINECRAFT_1_21_9) ? 20 : 19,
+          entities.optionalIntSerializer(), version.toString());
+    }
+  }
+
+  /** Values read from the 26.2 client and, for the old ones, from two other sources. */
+  @Test
+  void morePacketsMatchKnownIds() {
+    final SeamlessPacketIds.Table v262 = SeamlessPacketIds.forVersion(
+        ProtocolVersion.MINECRAFT_26_2);
+    assertNotNull(v262);
+    assertEquals(new SeamlessPacketIds.Clientbound(0x63, 0x6A, 0x3B, 0x29, 0x11, 0x8B, 0x17,
+        0x5D), v262.clientbound());
+    assertEquals(new SeamlessPacketIds.Serverbound(0x3E, 0x13, 0x2A, 0x2B, 0x2C, 0x00, 0x1E,
+        0x21), v262.serverbound());
+    assertEquals(new SeamlessPacketIds.Entities(19, 157, 53, 63, 40), v262.entities());
+    assertEquals(0x22, v262.entityEvent());
+    assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT_PLUS_ONE, v262.serverboundLayout(0x3E));
+    assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT, v262.clientboundLayout(0x02)); // swing
+    assertEquals(6, v262.playerCommand(6));
+    assertFalse(v262.shiftIsCommand());
+    assertTrue(v262.addEntityDataLast());
+
+    // 26.1 spectates by a plain id; the packet kept its number and changed its body in 26.2
+    assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT, SeamlessPacketIds.forVersion(
+        ProtocolVersion.MINECRAFT_26_1).serverboundLayout(0x3E));
+    assertEquals(SeamlessPacketIds.LAYOUT_LEADING_VARINT_PLUS_ONE, SeamlessPacketIds.forVersion(
+        ProtocolVersion.MINECRAFT_26_3).serverboundLayout(0x3F));
+
+    final SeamlessPacketIds.Table v1202 = SeamlessPacketIds.forVersion(
+        ProtocolVersion.MINECRAFT_1_20_2);
+    assertNotNull(v1202);
+    // no dialogs yet, and what is called Player Input there steers a vehicle
+    assertEquals(new SeamlessPacketIds.Clientbound(0x54, 0x5A, 0x31, 0x21, 0x12, -1, 0x17,
+        0x4E), v1202.clientbound());
+    assertEquals(new SeamlessPacketIds.Serverbound(-1, 0x0E, 0x21, -1, -1, 0x00, 0x16, 0x19),
+        v1202.serverbound());
+    assertEquals(8, v1202.playerCommand(6)); // the two shift actions come first
+    assertTrue(v1202.shiftIsCommand());
+    assertFalse(v1202.addEntityDataLast());
+
+    final SeamlessPacketIds.Table v1215 = SeamlessPacketIds.forVersion(
+        ProtocolVersion.MINECRAFT_1_21_5);
+    assertEquals(0x29, v1215.serverbound().playerInput());
+    assertTrue(v1215.shiftIsCommand());
+    assertFalse(SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_6).shiftIsCommand());
+    assertFalse(SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_7)
+        .addEntityDataLast());
+    assertTrue(SeamlessPacketIds.forVersion(ProtocolVersion.MINECRAFT_1_21_9)
+        .addEntityDataLast());
   }
 
   /** The ids in the clients' own packet lists. */

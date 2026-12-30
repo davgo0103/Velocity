@@ -38,6 +38,7 @@ import com.velocitypowered.proxy.protocol.packet.ServerboundPlayerLoadedPacket;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.ReferenceCountUtil;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -461,7 +462,8 @@ public final class SeamlessSwitchController {
             return;
           }
 
-          playHandler.doSeamlessSwitch(targetJoinGame, target, buffer);
+          final List<MinecraftPacket> handledByProxy =
+              playHandler.doSeamlessSwitch(targetJoinGame, target, buffer);
 
           // The backend may emit further "start waiting for chunks" events late in its join
           // sequence (e.g. a sync plugin's delayed teleport); keep dropping them on the live
@@ -475,8 +477,9 @@ public final class SeamlessSwitchController {
 
           // Resume normal packet dispatch on the target: from here it is a fully live backend.
           smc.interceptingPackets = false;
-          smc.setActiveSessionHandler(StateRegistry.PLAY,
-              new BackendPlaySessionHandler(server, target));
+          final BackendPlaySessionHandler targetHandler =
+              new BackendPlaySessionHandler(server, target);
+          smc.setActiveSessionHandler(StateRegistry.PLAY, targetHandler);
           player.setConnectedServer(target);
           if (source != null) {
             source.disconnect();
@@ -493,10 +496,29 @@ public final class SeamlessSwitchController {
             target.setClientLoaded(true);
             server.getEventManager().fireAndForget(new PlayerClientLoadedWorldEvent(player));
           }
+          // Tell the target what the client has long said and will not say again: that it
+          // sprints, which keys it holds, that it glides.
+          player.getSeamlessInput().hotSwapped(smc, ids, targetJoinGame.getEntityId(),
+              !worldChangeSeen
+                  || player.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_21_4));
           smc.setAutoReading(true);
 
           state = State.LIVE;
           player.clearSeamlessSwitchController(this);
+          // What the proxy handles itself goes through the live handler now, exactly as if the
+          // target had sent it a moment later.
+          for (MinecraftPacket packet : handledByProxy) {
+            try {
+              if (!packet.handle(targetHandler)) {
+                targetHandler.handleGeneric(packet);
+              }
+            } catch (RuntimeException e) {
+              logger.error("Unable to handle {} from the join sequence of {} for {}", packet,
+                  target.getServerInfo().getName(), player.getUsername(), e);
+            } finally {
+              ReferenceCountUtil.release(packet);
+            }
+          }
           server.getEventManager().fireAndForget(new ServerPostConnectEvent(player,
               source != null ? source.getServer() : null));
           resultFuture.complete(ConnectionRequestResults.successful(target.getServer()));

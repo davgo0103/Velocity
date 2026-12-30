@@ -26,6 +26,7 @@ import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.JoinGamePacket;
 import com.velocitypowered.proxy.protocol.packet.KeepAlivePacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
+import com.velocitypowered.proxy.protocol.packet.config.StartUpdatePacket;
 import io.netty.buffer.ByteBuf;
 
 /**
@@ -85,6 +86,14 @@ public class SeamlessTransitionSessionHandler implements MinecraftSessionHandler
     }
     if (packet instanceof PluginMessagePacket pluginMessage
         && bungeecordMessageResponder.process(pluginMessage)) {
+      return true;
+    }
+    if (packet instanceof StartUpdatePacket) {
+      // The target goes back to configuration before it ever became the player's server, and
+      // what follows is no longer play traffic. Leave the player where they are.
+      serverConn.disconnect();
+      controller.abort(ConnectionRequestResults.forDisconnect(
+          ConnectionMessages.INTERNAL_SERVER_CONNECTION_ERROR, serverConn.getServer()), null);
       return true;
     }
     controller.bufferPacket(packet);
