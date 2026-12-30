@@ -20,6 +20,7 @@ package com.velocitypowered.proxy.connection.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,12 +30,16 @@ import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.backend.BackendConnectionPhase;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
+import com.velocitypowered.proxy.event.VelocityEventManager;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.ClientSettingsPacket;
+import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerboundCustomClickActionPacket;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.EventLoop;
 import io.netty.util.ReferenceCountUtil;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -142,6 +147,32 @@ class ClientConfigSessionHandlerTest {
     assertTrue(handler.handle(settings));
     verify(player).setClientSettings(settings);
     verify(connection, never()).write(settings);
+  }
+
+  @Test
+  void replaysTheModListToNewBackends() {
+    verify(finishUpdate(false)).write(any(PluginMessagePacket.class));
+  }
+
+  @Test
+  void doesNotReplayTheModListOnceItHasBeenSent() {
+    verify(finishUpdate(true), never()).write(any());
+  }
+
+  private MinecraftConnection finishUpdate(boolean identitySent) {
+    VelocityEventManager events = mock(VelocityEventManager.class);
+    when(server.getEventManager()).thenReturn(events);
+    when(events.fire(any())).thenReturn(new CompletableFuture<>());
+    VelocityServerConnection backend = mock(VelocityServerConnection.class);
+    MinecraftConnection connection = mock(MinecraftConnection.class);
+    when(backend.ensureConnected()).thenReturn(connection);
+    when(backend.getPlayer()).thenReturn(player);
+    when(backend.isClientIdentitySent()).thenReturn(identitySent);
+    when(player.getClientModList()).thenReturn(new byte[] {0});
+    when(player.getConnection()).thenReturn(mock(MinecraftConnection.class));
+    when(player.getConnection().eventLoop()).thenReturn(mock(EventLoop.class));
+    handler.handleBackendFinishUpdate(backend);
+    return connection;
   }
 
   private MinecraftConnection backend(StateRegistry state) {

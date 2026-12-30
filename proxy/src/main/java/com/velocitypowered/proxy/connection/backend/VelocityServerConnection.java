@@ -86,6 +86,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   private long suppressLoadScreenUntilNanos;
   private SeamlessPacketIds.@Nullable Table seamlessIds;
   private boolean seamlessIdsResolved;
+  private boolean clientIdentitySent;
   private @MonotonicNonNull Integer entityId;
 
   /**
@@ -369,6 +370,21 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
    */
   public SeamlessWaypoints getWaypoints() {
     return waypoints;
+  }
+
+  /**
+   * Returns whether the client's brand and mod list have been replayed to this server already. A
+   * seamless transfer does so up front, and a 26.4+ server disconnects a player whose mod list
+   * comes twice, so a transfer that ends up as a regular switch must not send them again.
+   *
+   * @return whether both have been sent
+   */
+  public boolean isClientIdentitySent() {
+    return clientIdentitySent;
+  }
+
+  void setClientIdentitySent() {
+    this.clientIdentitySent = true;
   }
 
   /**

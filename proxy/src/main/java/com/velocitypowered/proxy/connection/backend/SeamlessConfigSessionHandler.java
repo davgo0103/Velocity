@@ -97,6 +97,7 @@ public class SeamlessConfigSessionHandler implements MinecraftSessionHandler {
       serverConn.ensureConnected().write(new PluginMessagePacket(PluginMessageUtil.MOD_LIST_CHANNEL,
           Unpooled.wrappedBuffer(modList)));
     }
+    serverConn.setClientIdentitySent();
   }
 
   @Override

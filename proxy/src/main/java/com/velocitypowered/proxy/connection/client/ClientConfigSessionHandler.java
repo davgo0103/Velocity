@@ -355,7 +355,8 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
   public CompletableFuture<Void> handleBackendFinishUpdate(VelocityServerConnection serverConn) {
     final MinecraftConnection smc = serverConn.ensureConnected();
 
-    if (serverConn != serverConn.getPlayer().getConnectedServer()) {
+    if (serverConn != serverConn.getPlayer().getConnectedServer()
+        && !serverConn.isClientIdentitySent()) {
       final String brand = serverConn.getPlayer().getClientBrand();
       if (brand != null && brandChannel != null) {
         final ByteBuf buf = Unpooled.buffer();
